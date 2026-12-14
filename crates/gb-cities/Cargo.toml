@@ -1,0 +1,21 @@
+[package]
+name = "gb-cities"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+description = "Turn pixel-art bitmaps into clean pen-plotter SVGs"
+license = "MIT"
+repository = "https://github.com/Samy-O/gb-cities"
+
+[features]
+default = ["cli"]
+cli = ["dep:clap"]
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "gif", "bmp", "jpeg", "webp"] }
+clap = { version = "4", features = ["derive"], optional = true }
+
+[[bin]]
+name = "gb-cities"
+path = "src/main.rs"
+required-features = ["cli"]

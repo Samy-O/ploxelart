@@ -1,6 +1,8 @@
 __pycache__/
 venv/
 .venv/
+/target/
+app/src-tauri/gen/
 
 # converted output (the examples folder is kept)
 /*.svg

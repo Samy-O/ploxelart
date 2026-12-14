@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GB Cities</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside>
+    <h1>GB Cities</h1>
+    <p class="tagline">Pixel art to pen-plotter SVG</p>
+
+    <button id="open" class="primary">Open image…</button>
+    <p id="source-name" class="muted">or drop a PNG, GIF or BMP on the window</p>
+
+    <fieldset id="options" disabled>
+      <label>Pixel size
+        <span class="field"><input id="pixel-mm" type="number" min="0.1" max="10" step="0.05" value="0.6"> mm</span>
+      </label>
+      <label>Hatch spacing
+        <span class="field"><input id="hatch" type="text" placeholder="auto" spellcheck="false"></span>
+        <small>per mid-tone, darkest first, e.g. <code>2,4</code>. 1 is densest, 0 leaves a tone blank.</small>
+      </label>
+      <label>Image scale
+        <span class="field"><input id="scale" type="number" min="0" max="16" step="1" value="0"> ×</span>
+        <small>image pixels per art pixel; 0 detects it.</small>
+      </label>
+      <label>Pen width
+        <span class="field"><input id="stroke-mm" type="number" min="0.05" max="3" step="0.05" value="0.4"> mm</span>
+      </label>
+      <label class="check"><input id="keep-dither" type="checkbox"> Keep dithering as is</label>
+    </fieldset>
+
+    <section id="stats" hidden>
+      <h2>Plot</h2>
+      <dl>
+        <dt>Size</dt><dd id="stat-size"></dd>
+        <dt>Art</dt><dd id="stat-art"></dd>
+        <dt>Hatch</dt><dd id="stat-hatch"></dd>
+      </dl>
+      <table id="stat-layers">
+        <thead><tr><th>Layer</th><th>Strokes</th><th>Drawn</th><th>Pen-up</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <button id="save" class="primary" disabled>Save SVG…</button>
+    <p id="status" class="muted" role="status"></p>
+  </aside>
+
+  <main>
+    <figure>
+      <figcaption>Bitmap</figcaption>
+      <div class="frame"><img id="source" alt=""></div>
+    </figure>
+    <figure>
+      <figcaption>Plotter preview</figcaption>
+      <div class="frame paper" id="preview"></div>
+    </figure>
+  </main>
+
+  <script src="main.js"></script>
+</body>
+</html>
