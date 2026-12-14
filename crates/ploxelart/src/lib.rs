@@ -1115,7 +1115,7 @@ mod tests {
     #[test]
     fn sample_town_converts() {
         let out = convert(&sample(), &Options::default()).unwrap();
-        assert_eq!((out.width, out.height, out.tones), (160, 144, 4));
+        assert_eq!((out.width, out.height, out.tones), (320, 288, 4));
         assert_eq!(
             out.styles.iter().map(|s| s.spacing).collect::<Vec<_>>(),
             vec![2, 4]

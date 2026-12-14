@@ -258,8 +258,8 @@ mod tests {
         let out = convert_bytes(bytes, defaults()).unwrap();
         assert_eq!(out.svg, include_str!("../../../examples/sample_town.svg"));
         assert_eq!(out.mid_tones.len(), 2);
-        // the sample is saved at 2x
-        assert_eq!((out.image_width, out.scale, out.width), (320, 2, 160));
+        // the sample is drawn at full size, not upscaled
+        assert_eq!((out.image_width, out.scale, out.width), (320, 1, 320));
     }
 
     #[test]
