@@ -150,6 +150,8 @@ def main():
     img.putdata([PALETTE[v] for row in g for v in row])
     out = Path(__file__).with_name("sample_town.png")
     img.save(out)
+    # the web app's "Try the sample town" button opens this copy
+    img.save(Path(__file__).resolve().parent.parent / "web" / "sample_town.png")
     print(f"-> {out}")
 
 

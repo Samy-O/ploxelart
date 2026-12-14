@@ -369,6 +369,15 @@ function saveSvg() {
 
 $("open").addEventListener("click", pickAndOpen);
 $("open-empty").addEventListener("click", pickAndOpen);
+$("open-sample").addEventListener("click", async () => {
+  try {
+    const response = await fetch("sample_town.png");
+    if (!response.ok) throw new Error(`the sample could not be loaded (${response.status})`);
+    await openFile(new File([await response.blob()], "sample_town.png", { type: "image/png" }));
+  } catch (err) {
+    showError(err?.message || String(err));
+  }
+});
 
 $("file-input").addEventListener("change", (event) => openFile(event.target.files[0]));
 $("save").addEventListener("click", saveSvg);
