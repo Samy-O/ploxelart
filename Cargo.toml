@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gb-cities", "app/src-tauri"]
+members = ["crates/gb-cities", "crates/gb-cities-web"]
 
 [profile.release]
 codegen-units = 1

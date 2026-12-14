@@ -2,7 +2,10 @@
 <html lang="en" class="wa-theme-default wa-palette-default wa-brand-green wa-light" data-webawesome="vendor/webawesome">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Turn pixel-art bitmaps into clean SVGs for pen plotters.">
   <title>GB Cities</title>
+  <link rel="icon" type="image/png" href="favicon.png">
   <link rel="stylesheet" href="vendor/webawesome/styles/webawesome.css">
   <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="app.css">
@@ -16,6 +19,7 @@
     <wa-spinner id="busy" hidden></wa-spinner>
 
     <div class="toolbar-actions wa-cluster wa-gap-xs">
+      <input id="file-input" type="file" accept=".png,.gif,.bmp,.jpg,.jpeg,.webp,image/*" hidden>
       <wa-button id="open" appearance="outlined" size="s">
         <wa-icon slot="start" name="folder-open"></wa-icon>
         Open
@@ -132,7 +136,7 @@
       <div id="empty" class="empty wa-stack wa-gap-m wa-align-items-center">
         <wa-icon name="file-import" class="empty-icon"></wa-icon>
         <h2 class="wa-heading-m">Open a pixel-art image</h2>
-        <p class="wa-body-s wa-color-text-quiet">PNG, GIF, BMP, JPEG or WebP. You can also drop a file on the window.</p>
+        <p class="wa-body-s wa-color-text-quiet">PNG, GIF, BMP, JPEG or WebP. You can also drop a file on the window. It stays on your computer: nothing is uploaded.</p>
         <wa-button id="open-empty" variant="brand">
           <wa-icon slot="start" name="folder-open"></wa-icon>
           Open image

@@ -3,8 +3,11 @@ import { setIconPath } from "./vendor/webawesome/webawesome.loader.js";
 // Icons come from the bundled Font Awesome Free subset, never from the network.
 setIconPath("vendor/fontawesome/svgs");
 
-const { invoke } = window.__TAURI__.core;
-const { getCurrentWebview } = window.__TAURI__.webview;
+import init, { convertImage } from "./pkg/gb_cities_web.js";
+
+// The converter, compiled to WebAssembly. Everything runs in the browser:
+// images are never uploaded anywhere.
+const ready = init();
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,7 +37,8 @@ const DEFAULTS = {
   "stroke-mm": "0.4",
 };
 
-let sourcePath = null;
+// The open image: its file bytes, name and an object URL for showing it.
+let source = null;
 let result = null;
 let pending = null;
 let running = false;
@@ -267,7 +271,7 @@ function layerRow(layer) {
 
 function showResult(r) {
   result = r;
-  const key = `${sourcePath}|${r.midTones.length}`;
+  const key = `${source.id}|${r.midTones.length}`;
   if (key !== toneKey) {
     toneKey = key;
     buildToneControls(r.midTones);
@@ -293,7 +297,7 @@ function showResult(r) {
 
 // One conversion at a time; if options change meanwhile, run again with the latest.
 async function refresh() {
-  if (!sourcePath) return;
+  if (!source) return;
   pending = readOptions();
   if (running) return;
   running = true;
@@ -302,10 +306,13 @@ async function refresh() {
     const options = pending;
     pending = null;
     try {
-      showResult(await invoke("convert_image", { path: sourcePath, options }));
+      await ready;
+      // Let the spinner show before the (synchronous) conversion runs.
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+      showResult(convertImage(source.bytes, options));
       showError("");
     } catch (err) {
-      showError(String(err));
+      showError(err?.message || String(err));
     }
   }
   $("busy").hidden = true;
@@ -318,29 +325,44 @@ function scheduleRefresh() {
   timer = setTimeout(refresh, 150);
 }
 
-async function openPath(path) {
-  try {
-    const src = await invoke("load_source", { path });
-    if (src.path !== sourcePath) {
-      toneOverrides = null; // a new image may have a different number of tones
-      toneKey = "";
-    }
-    sourcePath = src.path;
-    for (const img of document.querySelectorAll(".bitmap")) img.src = src.dataUrl;
-    $("file-name").textContent = src.name;
-    $("file-name").hidden = false;
-    $("empty").hidden = true;
-    $("viewer").hidden = false;
-    setEnabled(true);
-    await refresh();
-  } catch (err) {
-    showError(String(err));
+const IMAGE_TYPES = /\.(png|gif|bmp|jpe?g|webp)$/i;
+let opened = 0;
+
+async function openFile(file) {
+  if (!file) return;
+  if (!IMAGE_TYPES.test(file.name) && !file.type.startsWith("image/")) {
+    showError(`${file.name} is not a supported image (PNG, GIF, BMP, JPEG or WebP).`);
+    return;
   }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (source) URL.revokeObjectURL(source.url);
+  // A new image may have a different number of tones.
+  toneOverrides = null;
+  toneKey = "";
+  source = { id: ++opened, name: file.name, bytes, url: URL.createObjectURL(file) };
+  for (const img of document.querySelectorAll(".bitmap")) img.src = source.url;
+  $("file-name").textContent = file.name;
+  $("file-name").hidden = false;
+  $("empty").hidden = true;
+  $("viewer").hidden = false;
+  setEnabled(true);
+  await refresh();
 }
 
-async function pickAndOpen() {
-  const path = await invoke("pick_image");
-  if (path) openPath(path);
+function pickAndOpen() {
+  $("file-input").value = "";
+  $("file-input").click();
+}
+
+function saveSvg() {
+  if (!result) return;
+  const base = (source?.name || "drawing").replace(/\.[^.]+$/, "");
+  const url = URL.createObjectURL(new Blob([result.svg], { type: "image/svg+xml" }));
+  const link = Object.assign(document.createElement("a"), { href: url, download: `${base}.svg` });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // ---------------------------------------------------------------- wiring
@@ -348,16 +370,8 @@ async function pickAndOpen() {
 $("open").addEventListener("click", pickAndOpen);
 $("open-empty").addEventListener("click", pickAndOpen);
 
-$("save").addEventListener("click", async () => {
-  if (!result) return;
-  const base = ($("file-name").textContent || "drawing").replace(/\.[^.]+$/, "");
-  try {
-    const saved = await invoke("save_svg", { svg: result.svg, suggestedName: `${base}.svg` });
-    if (saved) showError("");
-  } catch (err) {
-    showError(String(err));
-  }
-});
+$("file-input").addEventListener("change", (event) => openFile(event.target.files[0]));
+$("save").addEventListener("click", saveSvg);
 
 $("reset").addEventListener("click", () => {
   resetControls();
@@ -367,7 +381,7 @@ $("reset").addEventListener("click", () => {
 // Any control in the sidebar: tone cards count as an explicit per-tone choice.
 for (const type of ["input", "change"]) {
   $("sidebar").addEventListener(type, (event) => {
-    if (!sourcePath) return;
+    if (!source) return;
     const t = event.target;
     const card = t.closest?.(".tone-card");
     if (card) {
@@ -386,8 +400,27 @@ $("view").addEventListener("change", (event) => {
   $("plot-only").hidden = view !== "plot";
 });
 
-getCurrentWebview().onDragDropEvent((event) => {
-  const { type } = event.payload;
-  document.body.classList.toggle("dragging", type === "enter" || type === "over");
-  if (type === "drop" && event.payload.paths.length) openPath(event.payload.paths[0]);
+// Drop an image anywhere on the window.
+let dragDepth = 0;
+const hasFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
+addEventListener("dragenter", (event) => {
+  if (!hasFiles(event)) return;
+  dragDepth++;
+  document.body.classList.add("dragging");
 });
+addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) document.body.classList.remove("dragging");
+});
+addEventListener("dragover", (event) => {
+  if (hasFiles(event)) event.preventDefault();
+});
+addEventListener("drop", (event) => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove("dragging");
+  openFile(event.dataTransfer.files[0]);
+});
+
+ready.catch((err) => showError(`The converter could not load: ${err?.message || err}`));

@@ -1,18 +1,14 @@
-// Hide the console window on Windows release builds.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! GB Cities in the browser: the converter compiled to WebAssembly.
+//!
+//! JavaScript calls [`convert_image`] with the image file's bytes and the
+//! options from the page, and gets the SVG and its stats back.
 
-use std::path::{Path, PathBuf};
-
-use base64::Engine as _;
 use gb_cities::{
     convert, hex, lengths, parse_colour, Accent, Angle, Colour, LonePixels, Options, ACCENT_PEN,
     INK_PEN, SHADE_PEN,
 };
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
-use tauri_plugin_dialog::DialogExt;
-
-const IMAGE_EXTENSIONS: &[&str] = &["png", "gif", "bmp", "jpg", "jpeg", "webp"];
+use wasm_bindgen::prelude::*;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,7 +34,7 @@ struct UiAccent {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UiOptions {
+pub struct UiOptions {
     pixel_mm: f64,
     stroke_mm: f64,
     scale: u32,
@@ -84,7 +80,7 @@ struct ToneInfo {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Converted {
+pub struct Converted {
     svg: String,
     width: usize,
     height: usize,
@@ -96,14 +92,6 @@ struct Converted {
     width_mm: f64,
     height_mm: f64,
     layers: Vec<LayerStats>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Source {
-    path: String,
-    name: String,
-    data_url: String,
 }
 
 fn pen(c: Option<&str>, default: Colour) -> Result<Colour, String> {
@@ -178,57 +166,10 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
     })
 }
 
-#[tauri::command]
-async fn pick_image(app: AppHandle) -> Option<String> {
-    app.dialog()
-        .file()
-        .add_filter("Images", IMAGE_EXTENSIONS)
-        .blocking_pick_file()
-        .and_then(|f| f.into_path().ok())
-        .map(|p| p.to_string_lossy().into_owned())
-}
-
-/// The original bitmap as a data URL, for showing it next to the result.
-#[tauri::command]
-async fn load_source(path: String) -> Result<Source, String> {
-    let p = Path::new(&path);
-    let ext = p
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !IMAGE_EXTENSIONS.contains(&ext.as_str()) {
-        return Err(format!(
-            "{} is not a supported image (png, gif, bmp, jpg, webp)",
-            p.display()
-        ));
-    }
-    let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
-    let mime = match ext.as_str() {
-        "jpg" | "jpeg" => "image/jpeg".to_string(),
-        other => format!("image/{other}"),
-    };
-    Ok(Source {
-        name: p
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        data_url: format!(
-            "data:{mime};base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        ),
-        path,
-    })
-}
-
-#[tauri::command]
-async fn convert_image(path: String, options: UiOptions) -> Result<Converted, String> {
-    let img = image::ImageReader::open(&path)
-        .map_err(|e| format!("{path}: {e}"))?
-        .with_guessed_format()
-        .map_err(|e| format!("{path}: {e}"))?
-        .decode()
-        .map_err(|e| format!("{path}: {e}"))?;
+/// Decode an image file (PNG, GIF, BMP, JPEG or WebP) and convert it.
+pub fn convert_bytes(bytes: &[u8], options: UiOptions) -> Result<Converted, String> {
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| format!("This file could not be read as an image: {e}"))?;
     let opts = to_options(options)?;
     let out = convert(&img, &opts)?;
     let p = opts.pixel_mm;
@@ -270,39 +211,49 @@ async fn convert_image(path: String, options: UiOptions) -> Result<Converted, St
     })
 }
 
-/// Ask where to save and write the SVG. Returns the path, or None if cancelled.
-#[tauri::command]
-async fn save_svg(
-    app: AppHandle,
-    svg: String,
-    suggested_name: String,
-) -> Result<Option<String>, String> {
-    let Some(file) = app
-        .dialog()
-        .file()
-        .add_filter("SVG", &["svg"])
-        .set_file_name(&suggested_name)
-        .blocking_save_file()
-    else {
-        return Ok(None);
-    };
-    let mut path: PathBuf = file.into_path().map_err(|e| e.to_string())?;
-    if path.extension().is_none() {
-        path.set_extension("svg");
-    }
-    std::fs::write(&path, svg).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(Some(path.display().to_string()))
+/// Convert an image file's bytes with the page's options.
+#[wasm_bindgen(js_name = convertImage)]
+pub fn convert_image(bytes: &[u8], options: JsValue) -> Result<JsValue, JsError> {
+    let options: UiOptions =
+        serde_wasm_bindgen::from_value(options).map_err(|e| JsError::new(&e.to_string()))?;
+    let out = convert_bytes(bytes, options).map_err(|e| JsError::new(&e))?;
+    out.serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .map_err(|e| JsError::new(&e.to_string()))
 }
 
-fn main() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![
-            pick_image,
-            load_source,
-            convert_image,
-            save_svg
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running GB Cities");
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn defaults() -> UiOptions {
+        UiOptions {
+            pixel_mm: 0.6,
+            stroke_mm: 0.4,
+            scale: 0,
+            tones: None,
+            dither_merge: 2,
+            min_speck: 0,
+            lone_pixels: "dash".into(),
+            min_stroke_mm: 0.0,
+            join: 1.0,
+            ink: true,
+            ink_pen: None,
+            ink_stroke_mm: None,
+            shade: true,
+            accent: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn converts_the_sample_like_the_cli() {
+        let bytes = include_bytes!("../../../examples/sample_town.png");
+        let out = convert_bytes(bytes, defaults()).unwrap();
+        assert_eq!(out.svg, include_str!("../../../examples/sample_town.svg"));
+        assert_eq!(out.mid_tones.len(), 2);
+    }
+
+    #[test]
+    fn rejects_non_images() {
+        assert!(convert_bytes(b"not an image", defaults()).is_err());
+    }
 }

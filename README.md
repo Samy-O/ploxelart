@@ -18,13 +18,15 @@ Tracing pixel art the usual way, with outline or centreline tracing, or a hatch 
 
 The sample above plots as about 1,100 strokes, 4.5 m of line, at 96 × 86 mm.
 
-GB Cities comes as a desktop app and as a command-line tool.
+GB Cities comes as a web app and as a command-line tool.
 
-## Desktop app
+## Web app
 
-Open an image (or drop it on the window), and set up the contour and each tone in its own card: turn it on or off, pick the pen colour, hatch spacing and angle, crosshatch, or add an accent pass with its own pen. The plotter preview and stroke counts update as you go. Save the result as an SVG.
+**[samy-o.github.io/gb-cities](https://samy-o.github.io/gb-cities/)**
 
-Installers for Windows, macOS and Linux are attached to each [release](https://github.com/Samy-O/gb-cities/releases).
+Open an image (or drop it on the page), and set up the contour and each tone in its own card: turn it on or off, pick the pen colour, hatch spacing and angle, crosshatch, or add an accent pass with its own pen. The plotter preview and stroke counts update as you go. Save the result as an SVG.
+
+The converter runs in your browser (compiled to WebAssembly), so images are never uploaded.
 
 ## Command line
 
@@ -79,22 +81,23 @@ PNG, GIF, BMP, JPEG and WebP files are supported.
 | Folder | |
 |---|---|
 | `crates/gb-cities` | the converter library and the `gb-cities` command |
-| `app` | the Tauri desktop app: `src-tauri` (Rust) and `ui` (HTML and JavaScript with [Web Awesome](https://webawesome.com) components, no build step) |
+| `crates/gb-cities-web` | the converter for the browser (WebAssembly) |
+| `web` | the web app: HTML and JavaScript with [Web Awesome](https://webawesome.com) components, no JavaScript build step |
 | `examples` | the sample town and the script that draws it |
-| `tools` | the script that draws the app icon |
+| `tools` | the script that draws the icon |
 
-Run the tests with `cargo test -p gb-cities`.
+Run the tests with `cargo test --workspace`.
 
-The desktop app needs the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system and the Tauri CLI:
+The web app needs the WebAssembly target and [wasm-pack](https://github.com/drager/wasm-pack):
 
 ```bash
-cargo install tauri-cli --version "^2" --locked
-cd app
-cargo tauri dev      # run it
-cargo tauri build    # make an installer
+rustup target add wasm32-unknown-unknown
+cargo install wasm-pack --locked
+wasm-pack build crates/gb-cities-web --target web --out-dir ../../web/pkg --no-typescript --no-pack --release
+python3 -m http.server -d web 8000    # then open http://localhost:8000
 ```
 
-Pushing a tag such as `v0.1.0` builds the installers for all three systems on GitHub Actions and attaches them to a draft release.
+It must be served over HTTP: opening `web/index.html` as a file does not load the WebAssembly module. Pushing to `main` publishes the site on GitHub Pages.
 
 `examples/make_sample.py` and `tools/make_icons.py` use Python with Pillow (`pip install -r requirements.txt`). They are only needed to redraw the sample image or the icon.
 
@@ -108,4 +111,4 @@ When you plot art from existing games, check the rights to it before sharing or 
 
 MIT. See [LICENSE](LICENSE).
 
-The desktop app bundles [Web Awesome](https://webawesome.com) (MIT, `app/ui/vendor/webawesome`) and a few [Font Awesome Free](https://fontawesome.com) icons (CC BY 4.0, `app/ui/vendor/fontawesome`).
+The web app bundles [Web Awesome](https://webawesome.com) (MIT, `web/vendor/webawesome`) and a few [Font Awesome Free](https://fontawesome.com) icons (CC BY 4.0, `web/vendor/fontawesome`).

@@ -1,0 +1,32 @@
+[package]
+name = "gb-cities-web"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "GB Cities converter for the browser (WebAssembly)"
+license = "MIT"
+repository = "https://github.com/Samy-O/gb-cities"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+gb-cities = { path = "../gb-cities", default-features = false }
+image = { version = "0.25", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6"
+wasm-bindgen = "0.2"
+
+# The release profile strips the section that lists the Wasm features in use,
+# so name the ones Rust enables by default for wasm-opt.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = [
+    "-O",
+    "--enable-bulk-memory",
+    "--enable-nontrapping-float-to-int",
+    "--enable-sign-ext",
+    "--enable-mutable-globals",
+    "--enable-reference-types",
+    "--enable-multivalue",
+]
