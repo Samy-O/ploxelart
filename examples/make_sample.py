@@ -148,6 +148,9 @@ def main():
 
     img = Image.new("RGB", (W, H))
     img.putdata([PALETTE[v] for row in g for v in row])
+    # saved at 2x (320 x 288, like an emulator screenshot); the converter
+    # detects the scale and works on the 160 x 144 art pixels
+    img = img.resize((W * 2, H * 2), Image.NEAREST)
     out = Path(__file__).with_name("sample_town.png")
     img.save(out)
     # the web app's "Try the sample town" button opens this copy
