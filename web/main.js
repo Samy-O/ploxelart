@@ -3,7 +3,7 @@ import { setIconPath } from "./vendor/webawesome/webawesome.loader.js";
 // Icons come from the bundled Font Awesome Free subset, never from the network.
 setIconPath("vendor/fontawesome/svgs");
 
-import init, { convertImage } from "./pkg/gb_cities_web.js";
+import init, { convertImage } from "./pkg/ploxelart_web.js";
 
 // The converter, compiled to WebAssembly. Everything runs in the browser:
 // images are never uploaded anywhere.
@@ -49,7 +49,7 @@ let toneKey = "";
 
 // ---------------------------------------------------------------- theme
 
-const THEME_KEY = "gb-cities-theme";
+const THEME_KEY = "ploxelart-theme";
 
 function applyTheme(dark) {
   document.documentElement.classList.toggle("wa-dark", dark);

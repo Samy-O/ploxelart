@@ -1,4 +1,4 @@
-"""Draw the GB Cities icon (a 16x16 pixel house) into web/: logo.png and favicon.png.
+"""Draw the PloxelArt icon (a 16x16 pixel house) into web/: logo.png and favicon.png.
 
 Run with Pillow installed: python tools/make_icons.py
 """

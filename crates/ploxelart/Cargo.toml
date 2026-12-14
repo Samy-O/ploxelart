@@ -1,11 +1,11 @@
 [package]
-name = "gb-cities"
+name = "ploxelart"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.82"
-description = "Turn pixel-art bitmaps into clean pen-plotter SVGs"
+description = "Pixel art to plot art: turn pixel-art bitmaps into clean pen-plotter SVGs"
 license = "MIT"
-repository = "https://github.com/Samy-O/gb-cities"
+repository = "https://github.com/Samy-O/ploxelart"
 
 [features]
 default = ["cli"]
@@ -16,6 +16,6 @@ image = { version = "0.25", default-features = false, features = ["png", "gif", 
 clap = { version = "4", features = ["derive"], optional = true }
 
 [[bin]]
-name = "gb-cities"
+name = "ploxelart"
 path = "src/main.rs"
 required-features = ["cli"]

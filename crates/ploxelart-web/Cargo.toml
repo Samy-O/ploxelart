@@ -1,18 +1,18 @@
 [package]
-name = "gb-cities-web"
+name = "ploxelart-web"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.82"
-description = "GB Cities converter for the browser (WebAssembly)"
+description = "PloxelArt converter for the browser (WebAssembly)"
 license = "MIT"
-repository = "https://github.com/Samy-O/gb-cities"
+repository = "https://github.com/Samy-O/ploxelart"
 publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-gb-cities = { path = "../gb-cities", default-features = false }
+ploxelart = { path = "../ploxelart", default-features = false }
 image = { version = "0.25", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde-wasm-bindgen = "0.6"

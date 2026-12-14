@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gb-cities", "crates/gb-cities-web"]
+members = ["crates/ploxelart", "crates/ploxelart-web"]
 
 [profile.release]
 codegen-units = 1

@@ -1,4 +1,4 @@
-//! GB Cities: turn pixel-art bitmaps into clean pen-plotter SVGs.
+//! PloxelArt: turn pixel-art bitmaps into clean pen-plotter SVGs.
 //!
 //! Made for few-colour retro game art (Game Boy style: 4 shades), but works on
 //! any bitmap with a small palette. The drawing has up to three layers, in
@@ -133,7 +133,7 @@ impl Accent {
     }
 }
 
-/// Conversion settings. The defaults reproduce the original GB Cities look.
+/// Conversion settings. The defaults reproduce the original PloxelArt look.
 #[derive(Clone, Debug)]
 pub struct Options {
     /// Size of one art pixel on paper, in millimetres.

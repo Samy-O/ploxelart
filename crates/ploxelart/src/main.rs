@@ -1,10 +1,10 @@
-//! Command-line interface: `gb-cities input.png [output.svg] [options]`.
+//! Command-line interface: `ploxelart input.png [output.svg] [options]`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use gb_cities::{convert, lengths, parse_colour, Accent, Angle, Colour, LonePixels, Options};
+use ploxelart::{convert, lengths, parse_colour, Accent, Angle, Colour, LonePixels, Options};
 
 /// Turn pixel-art bitmaps into clean pen-plotter SVGs.
 ///
@@ -14,7 +14,7 @@ use gb_cities::{convert, lengths, parse_colour, Accent, Angle, Colour, LonePixel
 /// from 1 = darkest; options that take one value per tone also accept a single
 /// value for all of them.
 #[derive(Parser)]
-#[command(name = "gb-cities", version)]
+#[command(name = "ploxelart", version)]
 struct Args {
     /// Pixel-art bitmap (PNG, GIF, BMP, ...)
     input: PathBuf,
@@ -170,7 +170,7 @@ fn options(args: &Args) -> Result<Options, String> {
                         .transpose()?,
                     pen: match per_accent(&args.accent_pen, i, n, "accent-pen")? {
                         Some(c) => colour(&c)?,
-                        None => gb_cities::ACCENT_PEN,
+                        None => ploxelart::ACCENT_PEN,
                     },
                 })
             })

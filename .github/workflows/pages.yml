@@ -29,7 +29,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
-      - run: wasm-pack build crates/gb-cities-web --target web --out-dir ../../web/pkg --no-typescript --no-pack --release
+      - run: wasm-pack build crates/ploxelart-web --target web --out-dir ../../web/pkg --no-typescript --no-pack --release
       - run: rm -f web/pkg/.gitignore
       - uses: actions/upload-pages-artifact@v3
         with:

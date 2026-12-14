@@ -200,25 +200,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gb-cities"
-version = "0.1.0"
-dependencies = [
- "clap",
- "image",
-]
-
-[[package]]
-name = "gb-cities-web"
-version = "0.1.0"
-dependencies = [
- "gb-cities",
- "image",
- "serde",
- "serde-wasm-bindgen",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "gif"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -329,6 +310,25 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "ploxelart"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "image",
+]
+
+[[package]]
+name = "ploxelart-web"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "ploxelart",
+ "serde",
+ "serde-wasm-bindgen",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "png"

@@ -1,12 +1,12 @@
-# GB Cities
+# PloxelArt
 
-Turn pixel-art bitmaps into clean SVGs for pen plotters, with the landscapes and towns of retro handheld games in mind (Game Boy style: 4 shades, 8×8 tiles, checkerboard dithering).
+A small pixel art to plot art web app. It turns pixel-art bitmaps into clean SVGs for pen plotters, with the landscapes and towns of retro handheld games in mind (Game Boy style: 4 shades, 8×8 tiles, checkerboard dithering).
 
 | Bitmap | Plotter SVG |
 |---|---|
 | ![sample bitmap](examples/sample_town.png) | ![plotter preview](examples/sample_town_preview.png) |
 
-Tracing pixel art the usual way, with outline or centreline tracing, or a hatch for every pixel, gives either blobby shapes or tens of thousands of tiny strokes. GB Cities instead draws the art the way a pen would:
+Tracing pixel art the usual way, with outline or centreline tracing, or a hatch for every pixel, gives either blobby shapes or tens of thousands of tiny strokes. PloxelArt instead draws the art the way a pen would:
 
 - **Ink layer:** the darkest colour, usually the outlines, becomes single centre-line strokes. A 1-pixel outline is one line, not a row of boxes.
 - **Shade layer:** each mid-tone gets hatching clipped to its pixels, denser for darker tones. Each tone has its own angle (0°, 45°, 90° or 135°, which follow the pixel grid) and can be crosshatched.
@@ -18,11 +18,11 @@ Tracing pixel art the usual way, with outline or centreline tracing, or a hatch 
 
 The sample above plots as about 1,100 strokes, 4.5 m of line, at 96 × 86 mm.
 
-GB Cities comes as a web app and as a command-line tool.
+PloxelArt comes as a web app and as a command-line tool.
 
 ## Web app
 
-**[samy-o.github.io/gb-cities](https://samy-o.github.io/gb-cities/)**
+**[samy-o.github.io/ploxelart](https://samy-o.github.io/ploxelart/)**
 
 Open an image (or drop it on the page), and set up the contour and each tone in its own card: turn it on or off, pick the pen colour, hatch spacing and angle, crosshatch, or add an accent pass with its own pen. The plotter preview and stroke counts update as you go. Save the result as an SVG.
 
@@ -33,14 +33,14 @@ The converter runs in your browser (compiled to WebAssembly), so images are neve
 Requires [Rust](https://rustup.rs).
 
 ```bash
-cargo install --git https://github.com/Samy-O/gb-cities gb-cities
-gb-cities examples/sample_town.png
+cargo install --git https://github.com/Samy-O/ploxelart ploxelart
+ploxelart examples/sample_town.png
 ```
 
 This writes `examples/sample_town.svg`. Run it from a clone without installing:
 
 ```bash
-cargo run --release -p gb-cities -- examples/sample_town.png
+cargo run --release -p ploxelart -- examples/sample_town.png
 ```
 
 | Option | Default | |
@@ -80,8 +80,8 @@ PNG, GIF, BMP, JPEG and WebP files are supported.
 
 | Folder | |
 |---|---|
-| `crates/gb-cities` | the converter library and the `gb-cities` command |
-| `crates/gb-cities-web` | the converter for the browser (WebAssembly) |
+| `crates/ploxelart` | the converter library and the `ploxelart` command |
+| `crates/ploxelart-web` | the converter for the browser (WebAssembly) |
 | `web` | the web app: HTML and JavaScript with [Web Awesome](https://webawesome.com) components, no JavaScript build step |
 | `examples` | the sample town and the script that draws it |
 | `tools` | the script that draws the icon |
@@ -93,7 +93,7 @@ The web app needs the WebAssembly target and [wasm-pack](https://github.com/drag
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install wasm-pack --locked
-wasm-pack build crates/gb-cities-web --target web --out-dir ../../web/pkg --no-typescript --no-pack --release
+wasm-pack build crates/ploxelart-web --target web --out-dir ../../web/pkg --no-typescript --no-pack --release
 python3 -m http.server -d web 8000    # then open http://localhost:8000
 ```
 

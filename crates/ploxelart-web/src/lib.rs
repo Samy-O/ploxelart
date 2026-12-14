@@ -1,9 +1,9 @@
-//! GB Cities in the browser: the converter compiled to WebAssembly.
+//! PloxelArt in the browser: the converter compiled to WebAssembly.
 //!
 //! JavaScript calls [`convert_image`] with the image file's bytes and the
 //! options from the page, and gets the SVG and its stats back.
 
-use gb_cities::{
+use ploxelart::{
     convert, hex, lengths, parse_colour, Accent, Angle, Colour, LonePixels, Options, ACCENT_PEN,
     INK_PEN, SHADE_PEN,
 };
