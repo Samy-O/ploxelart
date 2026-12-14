@@ -9,6 +9,10 @@ const { getCurrentWebview } = window.__TAURI__.webview;
 const $ = (id) => document.getElementById(id);
 
 const LAYER_LABELS = { shade: "Shading", accent: "Accent passes", ink: "Contour" };
+// Pen colours offered in the colour pickers (any colour can be typed in too).
+const PEN_SWATCHES = "#000000; #3f9aa5; #c2410c; #2563eb; #dc2626; #16a34a; #7c3aed; #ca8a04; #db2777; #6b7280";
+const SHADE_PEN = "#3f9aa5";
+const ACCENT_PEN = "#c2410c";
 const ANGLES = [
   { value: "0", glyph: "―", label: "Horizontal" },
   { value: "45", glyph: "╱", label: "Rising diagonal" },
@@ -18,6 +22,7 @@ const ANGLES = [
 // Values the controls start with (and return to on Reset).
 const DEFAULTS = {
   "layer-ink": true,
+  "ink-pen": "#000000",
   "pixel-mm": "0.6",
   "dither-merge": 2,
   "lone-pixels": "dash",
@@ -95,6 +100,7 @@ function readTones() {
       : 0,
     angle: Number(card.querySelector(".tone-angle").value || 135),
     cross: card.querySelector(".tone-cross").checked,
+    pen: card.querySelector(".tone-pen").value || SHADE_PEN,
   }));
 }
 
@@ -108,6 +114,7 @@ function readAccent() {
         tone: Number(card.dataset.level),
         spacing: Math.max(1, Math.round(Number(card.querySelector(".accent-spacing").value) || 2)),
         angle: angle === "across" || !angle ? null : Number(angle),
+        pen: card.querySelector(".accent-pen").value || ACCENT_PEN,
       };
     });
 }
@@ -124,6 +131,7 @@ function readOptions() {
     minStrokeMm: num("min-stroke-mm", 0),
     join: num("join", 1),
     ink: $("layer-ink").checked,
+    inkPen: $("ink-pen").value || "#000000",
     shade: toneOverrides ? toneOverrides.some((t) => t.spacing > 0) : true,
     accent: readAccent(),
   };
@@ -137,6 +145,14 @@ function el(tag, attrs = {}, text = "") {
   }
   if (text) node.textContent = text;
   return node;
+}
+
+function penPicker(cls, label, value) {
+  const picker = el("wa-color-picker", {
+    class: `pen ${cls}`, size: "s", label, swatches: PEN_SWATCHES, "without-format-toggle": true,
+  });
+  picker.setAttribute("value", value);
+  return picker;
 }
 
 function numberInput(cls, label, value, min) {
@@ -167,7 +183,9 @@ function buildToneControls(midTones) {
     const role = i === 0 ? "darkest" : i === midTones.length - 1 ? "lightest" : "";
     title.append(swatch, el("strong", {}, `Tone ${tone.level}`), el("span", { class: "wa-body-xs wa-color-text-quiet" }, role));
     const on = el("wa-switch", { class: "tone-on", size: "s", checked: tone.spacing > 0, "aria-label": `Shade tone ${tone.level}` });
-    head.append(title, on);
+    const controls = el("span", { class: "wa-cluster wa-gap-s wa-align-items-center" });
+    controls.append(penPicker("tone-pen", `Tone ${tone.level} pen colour`, tone.pen || SHADE_PEN), on);
+    head.append(title, controls);
 
     const body = el("div", { class: "card-body wa-stack wa-gap-s" });
     const row = el("div", { class: "tone-row wa-cluster wa-gap-s wa-align-items-end" });
@@ -191,7 +209,8 @@ function buildToneControls(midTones) {
     const accentAngle = el("wa-select", { class: "accent-angle", label: "Angle", size: "s", value: "across" });
     accentAngle.append(el("wa-option", { value: "across" }, "Across"));
     for (const a of ANGLES) accentAngle.append(el("wa-option", { value: a.value }, `${a.glyph} ${a.value}°`));
-    accentBody.append(accentSpacing, accentAngle);
+    const accentPen = penPicker("accent-pen", "Pen", ACCENT_PEN);
+    accentBody.append(accentSpacing, accentAngle, accentPen);
     accentSpacing.value = "2";
 
     body.append(row, cross, accent, accentBody);
@@ -232,7 +251,7 @@ function layerRow(layer) {
   const swatch = document.createElement("span");
   swatch.className = "swatch";
   swatch.style.setProperty("--swatch", layer.colour);
-  name.append(swatch, LAYER_LABELS[layer.name] || layer.name);
+  name.append(swatch, LAYER_LABELS[layer.name.split("-")[0]] || layer.name);
   const strokes = document.createElement("strong");
   strokes.textContent = `${layer.strokes.toLocaleString()} strokes`;
   head.append(name, strokes);

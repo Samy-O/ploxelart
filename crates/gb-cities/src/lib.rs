@@ -28,6 +28,30 @@ pub type Pt = (f64, f64);
 pub type Seg = (Pt, Pt);
 pub type Polyline = Vec<Pt>;
 
+/// A pen colour, as RGB.
+pub type Colour = [u8; 3];
+
+/// Default pens: shading, accent passes and the contour.
+pub const SHADE_PEN: Colour = [0x3f, 0x9a, 0xa5];
+pub const ACCENT_PEN: Colour = [0xc2, 0x41, 0x0c];
+pub const INK_PEN: Colour = [0, 0, 0];
+
+/// `#rrggbb` (lower case).
+pub fn hex(c: Colour) -> String {
+    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+}
+
+/// Parse `#rrggbb`, `rrggbb` or `#rgb`.
+pub fn parse_colour(s: &str) -> Option<Colour> {
+    let h = s.trim().trim_start_matches('#');
+    let digit = |i: usize, n: usize| u8::from_str_radix(h.get(i..i + n)?, 16).ok();
+    match h.len() {
+        6 => Some([digit(0, 2)?, digit(2, 2)?, digit(4, 2)?]),
+        3 => Some([digit(0, 1)? * 17, digit(1, 1)? * 17, digit(2, 1)? * 17]),
+        _ => None,
+    }
+}
+
 /// Hatch direction. Only pixel-aligned directions, so lines follow the art's grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Angle {
@@ -93,6 +117,8 @@ pub struct Accent {
     pub spacing: u32,
     /// Direction; `None` crosses the tone's own shading angle.
     pub angle: Option<Angle>,
+    /// Pen colour.
+    pub pen: Colour,
 }
 
 impl Accent {
@@ -102,6 +128,7 @@ impl Accent {
             tone,
             spacing: 2,
             angle: None,
+            pen: ACCENT_PEN,
         }
     }
 }
@@ -124,6 +151,9 @@ pub struct Options {
     pub angles: Option<Vec<Angle>>,
     /// Mid-tones (from 1 = darkest) that also get hatching at the perpendicular angle.
     pub cross: Vec<usize>,
+    /// Pen colour per mid-tone, darkest first. One value applies to all tones.
+    /// `None`: [`SHADE_PEN`] for all.
+    pub pens: Option<Vec<Colour>>,
     /// Dither merging: 0 = off, 1 = gentle, 2 = normal, 3 = strong.
     pub dither_merge: u8,
     /// Areas of one tone smaller than this many pixels take the colour around
@@ -139,6 +169,8 @@ pub struct Options {
     pub join: f64,
     /// Draw the ink layer.
     pub ink: bool,
+    /// Pen colour of the ink layer.
+    pub ink_pen: Colour,
     /// Draw the shade layer.
     pub shade: bool,
     /// Accent passes, drawn in their own layer. Empty: no accent layer.
@@ -154,12 +186,14 @@ impl Default for Options {
             hatch: None,
             angles: None,
             cross: Vec::new(),
+            pens: None,
             dither_merge: 2,
             min_speck: 0,
             lone_pixels: LonePixels::Dash,
             min_stroke_mm: 0.0,
             join: 1.0,
             ink: true,
+            ink_pen: INK_PEN,
             shade: true,
             accent: Vec::new(),
         }
@@ -174,12 +208,16 @@ pub struct ToneStyle {
     pub spacing: u32,
     pub angle: Angle,
     pub cross: bool,
+    pub pen: Colour,
 }
 
-/// One plotter layer: its name and its strokes, in plotting order.
+/// One plotter layer: one pen. Its name, colour and strokes, in plotting order.
 #[derive(Clone, Debug)]
 pub struct Layer {
-    pub name: &'static str,
+    /// `shade`, `accent` or `ink`; with `-rrggbb` added when that kind of
+    /// layer is split over several pens.
+    pub name: String,
+    pub pen: Colour,
     pub polylines: Vec<Polyline>,
 }
 
@@ -773,6 +811,10 @@ pub fn tone_styles(tones: usize, opts: &Options) -> Result<Vec<ToneStyle>, Strin
         Some(v) if !v.is_empty() => per_tone("angle", v, mids)?,
         _ => vec![Angle::Down; mids],
     };
+    let pens = match opts.pens.as_deref() {
+        Some(v) if !v.is_empty() => per_tone("pen", v, mids)?,
+        _ => vec![SHADE_PEN; mids],
+    };
     if let Some(&t) = opts.cross.iter().find(|&&t| t == 0 || t > mids) {
         return Err(format!(
             "crosshatch tone {t} does not exist: this image has {mids} mid-tone(s)"
@@ -784,6 +826,7 @@ pub fn tone_styles(tones: usize, opts: &Options) -> Result<Vec<ToneStyle>, Strin
             spacing: spacing[i],
             angle: angles[i],
             cross: opts.cross.contains(&(i + 1)),
+            pen: pens[i],
         })
         .collect())
 }
@@ -794,30 +837,25 @@ fn tone_mask(grid: &Grid, level: usize) -> Mask {
         .collect()
 }
 
-/// Layers in plotting order: shade, accent, ink (on top). Disabled layers are left out.
+/// Layers in plotting order: shade, accent, ink (on top). Disabled layers are
+/// left out. Passes of one kind that share a pen are merged into one layer.
 pub fn plot_layers(grid: &Grid, styles: &[ToneStyle], opts: &Options) -> Vec<Layer> {
     let mut layers = Vec::new();
     if opts.shade {
-        let mut shade = Vec::new();
+        let mut passes = Vec::new();
         for st in styles.iter().filter(|st| st.spacing > 0) {
             let mask = tone_mask(grid, st.level);
             let mut segs = hatch(&mask, st.spacing, st.angle);
             if st.cross {
                 segs.extend(hatch(&mask, st.spacing, st.angle.perpendicular()));
             }
-            shade.extend(order_and_chain(
-                &segs,
-                &mask,
-                st.spacing as f64 * 1.05 * opts.join,
-            ));
+            let lines = order_and_chain(&segs, &mask, st.spacing as f64 * 1.05 * opts.join);
+            passes.push((st.pen, lines));
         }
-        layers.push(Layer {
-            name: "shade",
-            polylines: shade,
-        });
+        push_by_pen(&mut layers, "shade", SHADE_PEN, passes);
     }
     if !opts.accent.is_empty() {
-        let mut lines = Vec::new();
+        let mut passes = Vec::new();
         for a in &opts.accent {
             let Some(st) = styles.iter().find(|st| st.level == a.tone) else {
                 continue;
@@ -826,16 +864,10 @@ pub fn plot_layers(grid: &Grid, styles: &[ToneStyle], opts: &Options) -> Vec<Lay
             let mask = tone_mask(grid, st.level);
             let angle = a.angle.unwrap_or(st.angle.perpendicular());
             let segs = hatch(&mask, spacing, angle);
-            lines.extend(order_and_chain(
-                &segs,
-                &mask,
-                spacing as f64 * 1.05 * opts.join,
-            ));
+            let lines = order_and_chain(&segs, &mask, spacing as f64 * 1.05 * opts.join);
+            passes.push((a.pen, lines));
         }
-        layers.push(Layer {
-            name: "accent",
-            polylines: lines,
-        });
+        push_by_pen(&mut layers, "accent", ACCENT_PEN, passes);
     }
     if opts.ink {
         let mask = tone_mask(grid, 0);
@@ -845,18 +877,44 @@ pub fn plot_layers(grid: &Grid, styles: &[ToneStyle], opts: &Options) -> Vec<Lay
             1.5 * opts.join,
         );
         layers.push(Layer {
-            name: "ink",
+            name: "ink".into(),
+            pen: opts.ink_pen,
             polylines: ink,
         });
     }
     layers
 }
 
-pub fn layer_colour(name: &str) -> &'static str {
-    match name {
-        "shade" => "#3f9aa5",
-        "accent" => "#c2410c",
-        _ => "#000000",
+/// Add one layer per pen used by `passes` (in order of first use), named
+/// `kind`, or `kind-rrggbb` when there are several.
+fn push_by_pen(
+    layers: &mut Vec<Layer>,
+    kind: &str,
+    default_pen: Colour,
+    passes: Vec<(Colour, Vec<Polyline>)>,
+) {
+    let mut groups: Vec<(Colour, Vec<Polyline>)> = Vec::new();
+    for (pen, lines) in passes {
+        match groups.iter_mut().find(|(p, _)| *p == pen) {
+            Some((_, all)) => all.extend(lines),
+            None => groups.push((pen, lines)),
+        }
+    }
+    if groups.is_empty() {
+        groups.push((default_pen, Vec::new()));
+    }
+    let several = groups.len() > 1;
+    for (pen, polylines) in groups {
+        let name = if several {
+            format!("{kind}-{}", &hex(pen)[1..])
+        } else {
+            kind.to_string()
+        };
+        layers.push(Layer {
+            name,
+            pen,
+            polylines,
+        });
     }
 }
 
@@ -891,7 +949,7 @@ pub fn render_svg(layers: &[Layer], w: usize, h: usize, pixel_mm: f64, stroke_mm
             "<g id=\"{n}\" inkscape:groupmode=\"layer\" inkscape:label=\"{n}\" fill=\"none\" stroke=\"{c}\" \
              stroke-width=\"{sw}\" stroke-linecap=\"round\" stroke-linejoin=\"round\">",
             n = layer.name,
-            c = layer_colour(layer.name),
+            c = hex(layer.pen),
             sw = py_float(stroke_mm)
         );
         for pl in &layer.polylines {
@@ -1036,11 +1094,35 @@ mod tests {
             vec![2, 4]
         );
         assert_eq!(
-            out.layers.iter().map(|l| l.name).collect::<Vec<_>>(),
+            out.layers
+                .iter()
+                .map(|l| l.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["shade", "ink"]
         );
         assert!(out.layers.iter().all(|l| !l.polylines.is_empty()));
         assert!(out.svg.starts_with("<?xml") && out.svg.trim_end().ends_with("</svg>"));
+    }
+
+    #[test]
+    fn pens_split_layers() {
+        let opts = Options {
+            pens: Some(vec![[255, 0, 0], SHADE_PEN]),
+            ink_pen: [0, 0, 255],
+            ..Options::default()
+        };
+        let out = convert(&sample(), &opts).unwrap();
+        assert_eq!(
+            out.layers
+                .iter()
+                .map(|l| l.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["shade-ff0000", "shade-3f9aa5", "ink"]
+        );
+        assert!(out.svg.contains("stroke=\"#0000ff\""));
+        assert_eq!(parse_colour("#F00"), Some([255, 0, 0]));
+        assert_eq!(parse_colour("3f9aa5"), Some(SHADE_PEN));
+        assert_eq!(parse_colour("#12345"), None);
     }
 
     #[test]
@@ -1052,7 +1134,10 @@ mod tests {
         };
         let out = convert(&sample(), &opts).unwrap();
         assert_eq!(
-            out.layers.iter().map(|l| l.name).collect::<Vec<_>>(),
+            out.layers
+                .iter()
+                .map(|l| l.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["shade", "accent"]
         );
         assert!(!out.layers[1].polylines.is_empty());

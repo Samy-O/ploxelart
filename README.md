@@ -22,7 +22,7 @@ GB Cities comes as a desktop app and as a command-line tool.
 
 ## Desktop app
 
-Open an image (or drop it on the window), and set up the contour and each tone in its own card: turn it on or off, pick hatch spacing and angle, crosshatch, or add an accent pass. The plotter preview and stroke counts update as you go. Save the result as an SVG.
+Open an image (or drop it on the window), and set up the contour and each tone in its own card: turn it on or off, pick the pen colour, hatch spacing and angle, crosshatch, or add an accent pass with its own pen. The plotter preview and stroke counts update as you go. Save the result as an SVG.
 
 Installers for Windows, macOS and Linux are attached to each [release](https://github.com/Samy-O/gb-cities/releases).
 
@@ -48,10 +48,13 @@ cargo run --release -p gb-cities -- examples/sample_town.png
 | `--hatch` | `2,4` for 4 tones | hatch spacing per mid-tone, darkest first, in pixels (1 = densest). `0` leaves a tone blank, e.g. `--hatch 2,0`. One value applies to every tone |
 | `--angle` | `135` | hatch angle per mid-tone, in degrees: `0`, `45`, `90` or `135`, e.g. `--angle 135,45`. One value applies to every tone |
 | `--cross` | none | mid-tones to crosshatch, numbered from 1 (darkest), e.g. `--cross 1` |
+| `--pen` | `#3f9aa5` | pen colour per mid-tone, e.g. `--pen '#3f9aa5,#7c3aed'`. One value applies to every tone |
 | `--dither-merge` | `2` | how strongly checkerboard dithering is merged into flat areas: `0` off, `1` gentle, `2` normal, `3` strong |
 | `--accent` | off | turn on the accent layer for these mid-tones, e.g. `--accent 1` |
 | `--accent-hatch` | `2` | accent hatch spacing per accent tone, in pixels. One value applies to all |
 | `--accent-angle` | across | accent angle per accent tone, in degrees. By default it crosses each tone's own angle |
+| `--accent-pen` | `#c2410c` | accent pen colour per accent tone |
+| `--ink-pen` | `#000000` | contour pen colour |
 | `--lone-pixels` | `dash` | isolated ink pixels and corner-touching pixels: `dash` (short stroke), `diagonal` (join corner-touching pixels with diagonal lines) or `drop` |
 | `--min-speck` | `0` | areas smaller than this many pixels take the colour around them. `0` keeps everything |
 | `--min-stroke-mm` | `0` | drop hatch strokes shorter than this. Ink is never dropped |
@@ -60,7 +63,7 @@ cargo run --release -p gb-cities -- examples/sample_town.png
 | `--scale` | auto | image pixels per art pixel. Upscaled screenshots (2×, 3×, …) are detected and reduced to 1:1 |
 | `--stroke-mm` | `0.4` | pen width written into the SVG (display only) |
 
-The SVG is in millimetres, with Inkscape layers in plotting order: `shade`, then `accent` if turned on, then `ink` on top. Plot them with one pen, or swap pens between layers.
+The SVG is in millimetres, with one Inkscape layer per pen, in plotting order: shading, then accent passes, then `ink` on top. Each layer has its pen's colour. Shading or accent passes that use different pens get one layer per pen, named like `shade-3f9aa5`.
 
 ## Input tips
 

@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use gb_cities::{convert, layer_colour, lengths, Accent, Angle, LonePixels, Options};
+use gb_cities::{
+    convert, hex, lengths, parse_colour, Accent, Angle, Colour, LonePixels, Options, ACCENT_PEN,
+    INK_PEN, SHADE_PEN,
+};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
@@ -18,6 +21,8 @@ struct UiTone {
     /// Degrees: 0, 45, 90 or 135.
     angle: i32,
     cross: bool,
+    /// Pen colour, #rrggbb.
+    pen: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -28,6 +33,7 @@ struct UiAccent {
     spacing: u32,
     /// Degrees, or None to cross the tone's shading.
     angle: Option<i32>,
+    pen: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +51,7 @@ struct UiOptions {
     min_stroke_mm: f64,
     join: f64,
     ink: bool,
+    ink_pen: Option<String>,
     shade: bool,
     #[serde(default)]
     accent: Vec<UiAccent>,
@@ -70,6 +77,8 @@ struct ToneInfo {
     spacing: u32,
     angle: i32,
     cross: bool,
+    /// Pen colour, as #rrggbb.
+    pen: String,
 }
 
 #[derive(Serialize)]
@@ -96,8 +105,11 @@ struct Source {
     data_url: String,
 }
 
-fn hex(c: [u8; 3]) -> String {
-    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+fn pen(c: Option<&str>, default: Colour) -> Result<Colour, String> {
+    match c {
+        Some(s) => parse_colour(s).ok_or_else(|| format!("colour {s}: use #rrggbb")),
+        None => Ok(default),
+    }
 }
 
 fn angle(deg: i32) -> Result<Angle, String> {
@@ -105,6 +117,14 @@ fn angle(deg: i32) -> Result<Angle, String> {
 }
 
 fn to_options(o: UiOptions) -> Result<Options, String> {
+    let pens = match &o.tones {
+        Some(t) if !t.is_empty() => Some(
+            t.iter()
+                .map(|t| pen(t.pen.as_deref(), SHADE_PEN))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        _ => None,
+    };
     let (hatch, angles, cross) = match &o.tones {
         Some(t) if !t.is_empty() => (
             Some(t.iter().map(|t| t.spacing).collect()),
@@ -128,6 +148,7 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
         hatch,
         angles,
         cross,
+        pens,
         dither_merge: o.dither_merge.min(3),
         min_speck: o.min_speck,
         lone_pixels: match o.lone_pixels.as_str() {
@@ -138,6 +159,7 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
         min_stroke_mm: o.min_stroke_mm.max(0.0),
         join: o.join.max(0.0),
         ink: o.ink,
+        ink_pen: pen(o.ink_pen.as_deref(), INK_PEN)?,
         shade: o.shade,
         accent: o
             .accent
@@ -147,6 +169,7 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
                     tone: a.tone,
                     spacing: a.spacing.max(1),
                     angle: a.angle.map(angle).transpose()?,
+                    pen: pen(a.pen.as_deref(), ACCENT_PEN)?,
                 })
             })
             .collect::<Result<_, String>>()?,
@@ -213,8 +236,8 @@ async fn convert_image(path: String, options: UiOptions) -> Result<Converted, St
         .map(|l| {
             let (draw, up) = lengths(&l.polylines);
             LayerStats {
-                name: l.name.to_string(),
-                colour: layer_colour(l.name).to_string(),
+                name: l.name.clone(),
+                colour: hex(l.pen),
                 strokes: l.polylines.len(),
                 drawn_mm: draw * p,
                 pen_up_mm: up * p,
@@ -234,6 +257,7 @@ async fn convert_image(path: String, options: UiOptions) -> Result<Converted, St
                 spacing: s.spacing,
                 angle: s.angle.degrees(),
                 cross: s.cross,
+                pen: hex(s.pen),
             })
             .collect(),
         svg: out.svg,

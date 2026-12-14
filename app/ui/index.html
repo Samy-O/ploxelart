@@ -46,7 +46,11 @@
             <span id="ink-swatch" class="swatch"></span>
             <strong>Contour</strong>
           </span>
-          <wa-switch id="layer-ink" class="opt" size="s" checked disabled aria-label="Draw the contour"></wa-switch>
+          <span class="wa-cluster wa-gap-s wa-align-items-center">
+            <wa-color-picker id="ink-pen" class="opt pen" size="s" label="Contour pen colour" value="#000000"
+                             swatches="#000000; #3f9aa5; #c2410c; #2563eb; #dc2626; #16a34a; #7c3aed; #ca8a04; #db2777; #6b7280" without-format-toggle disabled></wa-color-picker>
+            <wa-switch id="layer-ink" class="opt" size="s" checked disabled aria-label="Draw the contour"></wa-switch>
+          </span>
         </div>
         <div class="card-body wa-stack wa-gap-s">
           <wa-select id="lone-pixels" class="opt" label="Lone pixels" size="s" value="dash" disabled

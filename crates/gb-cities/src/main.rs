@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use gb_cities::{convert, lengths, Accent, Angle, LonePixels, Options};
+use gb_cities::{convert, lengths, parse_colour, Accent, Angle, Colour, LonePixels, Options};
 
 /// Turn pixel-art bitmaps into clean pen-plotter SVGs.
 ///
@@ -43,6 +43,9 @@ struct Args {
     /// Mid-tones to crosshatch (also hatched at the perpendicular angle), e.g. 1
     #[arg(long, value_delimiter = ',', help_heading = "Shading")]
     cross: Vec<usize>,
+    /// Pen colour per mid-tone, e.g. #3f9aa5,#8b5cf6 [default: #3f9aa5]
+    #[arg(long, value_delimiter = ',', help_heading = "Shading")]
+    pen: Vec<String>,
     /// Dither merging: 0 = off, 1 = gentle, 2 = normal, 3 = strong
     #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u8).range(0..=3), help_heading = "Shading")]
     dither_merge: u8,
@@ -61,10 +64,16 @@ struct Args {
         help_heading = "Accent layer"
     )]
     accent_angle: Vec<i32>,
+    /// Accent pen colour, per accent tone [default: #c2410c]
+    #[arg(long, value_delimiter = ',', help_heading = "Accent layer")]
+    accent_pen: Vec<String>,
 
     /// Ink pixels outside horizontal and vertical runs
     #[arg(long, value_enum, default_value_t = Lone::Dash, help_heading = "Ink")]
     lone_pixels: Lone,
+    /// Ink pen colour
+    #[arg(long, default_value = "#000000", help_heading = "Ink")]
+    ink_pen: String,
 
     /// Remove areas of one colour smaller than this many pixels (0 = keep all)
     #[arg(long, default_value_t = 0, help_heading = "Cleanup")]
@@ -102,6 +111,10 @@ fn angle(deg: i32) -> Result<Angle, String> {
     Angle::from_degrees(deg).ok_or_else(|| format!("angle {deg}: use 0, 45, 90 or 135"))
 }
 
+fn colour(s: &str) -> Result<Colour, String> {
+    parse_colour(s).ok_or_else(|| format!("colour {s}: use #rrggbb"))
+}
+
 fn options(args: &Args) -> Result<Options, String> {
     let angles: Vec<Angle> = args
         .angle
@@ -115,6 +128,16 @@ fn options(args: &Args) -> Result<Options, String> {
         hatch: (!args.hatch.is_empty()).then(|| args.hatch.clone()),
         angles: (!angles.is_empty()).then_some(angles),
         cross: args.cross.clone(),
+        pens: if args.pen.is_empty() {
+            None
+        } else {
+            Some(
+                args.pen
+                    .iter()
+                    .map(|c| colour(c))
+                    .collect::<Result<_, _>>()?,
+            )
+        },
         dither_merge: args.dither_merge,
         min_speck: args.min_speck,
         lone_pixels: match args.lone_pixels {
@@ -125,6 +148,7 @@ fn options(args: &Args) -> Result<Options, String> {
         min_stroke_mm: args.min_stroke_mm,
         join: args.join.max(0.0),
         ink: !args.no_ink,
+        ink_pen: colour(&args.ink_pen)?,
         shade: !args.no_shade,
         accent: args
             .accent
@@ -140,6 +164,10 @@ fn options(args: &Args) -> Result<Options, String> {
                     angle: per_accent(&args.accent_angle, i, n, "accent-angle")?
                         .map(angle)
                         .transpose()?,
+                    pen: match per_accent(&args.accent_pen, i, n, "accent-pen")? {
+                        Some(c) => colour(&c)?,
+                        None => gb_cities::ACCENT_PEN,
+                    },
                 })
             })
             .collect::<Result<_, String>>()?,
@@ -147,11 +175,11 @@ fn options(args: &Args) -> Result<Options, String> {
 }
 
 /// The value for accent pass `i` of `n`: one value applies to all of them.
-fn per_accent<T: Copy>(v: &[T], i: usize, n: usize, flag: &str) -> Result<Option<T>, String> {
+fn per_accent<T: Clone>(v: &[T], i: usize, n: usize, flag: &str) -> Result<Option<T>, String> {
     match v.len() {
         0 => Ok(None),
-        1 => Ok(Some(v[0])),
-        l if l == n => Ok(Some(v[i])),
+        1 => Ok(Some(v[0].clone())),
+        l if l == n => Ok(Some(v[i].clone())),
         l => Err(format!(
             "--{flag} has {l} values for {n} accent tone(s): give 1 or {n}"
         )),
@@ -176,7 +204,7 @@ fn main() -> ExitCode {
         for layer in &out.layers {
             let (draw, up) = lengths(&layer.polylines);
             println!(
-                "  {:5}: {:5} strokes, {:5.1} m drawn, {:4.1} m pen-up",
+                "  {:13}: {:5} strokes, {:5.1} m drawn, {:4.1} m pen-up",
                 layer.name,
                 layer.polylines.len(),
                 draw * p / 1000.0,
