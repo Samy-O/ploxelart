@@ -76,6 +76,7 @@ body {
 }
 .tone-row {
   flex-wrap: nowrap;
+  justify-content: space-between;
 }
 .tone-row wa-number-input {
   width: 6ch;
