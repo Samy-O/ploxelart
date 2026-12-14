@@ -467,8 +467,9 @@ pub fn undither(grid: &Grid, tone: usize, paper: usize, win: usize, min_frac: f6
     out
 }
 
-/// Areas of one tone (4-connected) smaller than `min_px` take the most common
-/// tone bordering them.
+/// Areas of one tone smaller than `min_px` take the most common tone bordering
+/// them. Pixels touching at a corner count as one area (8-connected), so
+/// diagonal steps in outlines are kept with the outline they belong to.
 pub fn remove_specks(grid: &mut Grid, min_px: usize) {
     let h = grid.len();
     let w = grid.first().map_or(0, |r| r.len());
@@ -486,11 +487,16 @@ pub fn remove_specks(grid: &mut Grid, min_px: usize) {
             while i < comp.len() {
                 let (x, y) = comp[i];
                 i += 1;
+                let (l, u) = (x.wrapping_sub(1), y.wrapping_sub(1));
                 let around = [
-                    (x.wrapping_sub(1), y),
+                    (l, y),
                     (x + 1, y),
-                    (x, y.wrapping_sub(1)),
+                    (x, u),
                     (x, y + 1),
+                    (l, u),
+                    (x + 1, u),
+                    (l, y + 1),
+                    (x + 1, y + 1),
                 ];
                 for (nx, ny) in around {
                     if nx >= w || ny >= h {
@@ -1038,6 +1044,19 @@ mod tests {
         let mut g = grid_from(&["3333", "3033", "3311", "3311"]);
         remove_specks(&mut g, 2);
         assert_eq!(g, grid_from(&["3333", "3333", "3311", "3311"]));
+    }
+
+    #[test]
+    fn specks_keep_diagonal_outlines() {
+        // a staircase outline: each step only touches the next at a corner
+        let stairs = ["03333", "30333", "33033", "33303", "33330"];
+        let mut g = grid_from(&stairs);
+        remove_specks(&mut g, 3);
+        assert_eq!(g, grid_from(&stairs));
+        // a lone dot still goes
+        let mut g = grid_from(&["333", "303", "333"]);
+        remove_specks(&mut g, 2);
+        assert_eq!(g, grid_from(&["333", "333", "333"]));
     }
 
     #[test]
