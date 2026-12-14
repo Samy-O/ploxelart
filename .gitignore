@@ -1,0 +1,7 @@
+__pycache__/
+venv/
+.venv/
+
+# converted output (the examples folder is kept)
+/*.svg
+/*.png

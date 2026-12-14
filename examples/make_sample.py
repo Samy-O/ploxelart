@@ -1,0 +1,157 @@
+"""Draw the original 4-tone sample town used in the README (examples/sample_town.png).
+
+Every sprite here is original art, drawn as text: '#' black, 'o' dark,
+'.' light, ' ' white, '_' transparent.
+"""
+from pathlib import Path
+
+from PIL import Image
+
+W, H = 160, 144  # one Game Boy screen
+PALETTE = [(15, 56, 15), (48, 98, 48), (139, 172, 15), (224, 248, 208)]  # dark -> light
+CHARS = {"#": 0, "o": 1, ".": 2, " ": 3}
+
+TREE = """
+_____######_____
+___##      ##___
+__#   o  o   #__
+_#  o      o  #_
+_#      o     #_
+#  o   o    o  #
+#      o  o    #
+#o  o       o o#
+_#o    o  o  o#_
+_#oo o     o oo#
+__##oooooooo##__
+____########____
+______#oo#______
+______#oo#______
+_____##oo##_____
+____..####..____
+"""
+
+HOUSE = """
+____############################____
+___#oooooooooooooooooooooooooooo#___
+__#oooooooooooooooooooooooooooooo#__
+__#                              #__
+_#oooooooooooooooooooooooooooooooo#_
+_#                                #_
+#oooooooooooooooooooooooooooooooooo#
+#                                  #
+####################################
+_#                                #_
+_#  ######      ######   ######   #_
+_#  #oo  #      #oo  #   #oo  #   #_
+_#  #o   #      #o   #   #o   #   #_
+_#  ######      ######   ######   #_
+_#                                #_
+_#..........######................#_
+_#..........#    #................#_
+_#  ######  #  o #   ######       #_
+_#  #oo  #  #    #   #oo  #       #_
+_#  #o   #  #    #   #o   #       #_
+_#  ######  #    #   ######       #_
+_#oooooooooo#    #oooooooooooooooo#_
+_####################################
+"""
+
+FLOWER = """
+__o_o___
+_o o o__
+__o#o___
+_o o o__
+__o_o___
+___#____
+________
+________
+"""
+
+POST = """
+_####___
+#    #__
+#.  .#__
+#.  .#__
+#.  .#__
+#.  .#__
+#oooo#__
+_####___
+"""
+
+SIGN = """
+################
+#              #
+# ## ### # ##  #
+#              #
+# ### ## ###   #
+#              #
+################
+______#oo#______
+______#oo#______
+_____######_____
+"""
+
+
+def sprite(text):
+    rows = [r for r in text.strip("\n").split("\n")]
+    width = max(len(r) for r in rows)
+    return [r.ljust(width, "_") for r in rows]
+
+
+def main():
+    g = [[3] * W for _ in range(H)]
+
+    def put(text, x0, y0):
+        for y, row in enumerate(sprite(text)):
+            for x, ch in enumerate(row):
+                if ch in CHARS and 0 <= x0 + x < W and 0 <= y0 + y < H:
+                    g[y0 + y][x0 + x] = CHARS[ch]
+
+    def dither(x0, y0, x1, y1):  # checkerboard of light + white: tall grass
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                g[y][x] = 2 if (x + y) % 2 == 0 else 3
+
+    # tall grass outside the town, plain ground inside
+    dither(0, 0, W, H)
+    for y in range(16, H - 16):
+        for x in range(16, W - 16):
+            g[y][x] = 3
+
+    # tree border with a gap for the road going north
+    for x in range(0, W, 16):
+        if x not in (64, 80):
+            put(TREE, x, 0)
+        put(TREE, x, H - 16)
+    for y in range(16, H - 16, 16):
+        put(TREE, 0, y)
+        put(TREE, W - 16, y)
+
+    put(HOUSE, 22, 22)
+    put(SIGN, 60, 48)
+    put(HOUSE, 100, 22)
+
+    # pond with rippled water and a stone rim
+    px0, py0, px1, py1 = 24, 84, 72, 124
+    for y in range(py0, py1):
+        for x in range(px0, px1):
+            edge = x in (px0, px1 - 1) or y in (py0, py1 - 1)
+            ripple = (x * 2 + (y % 6 < 3) * 3 + y // 6 * 2) % 8 < 2
+            g[y][x] = 0 if edge else 3 if ripple else 1
+
+    # fenced garden of flowers
+    for x in range(88, 140, 8):
+        put(POST, x, 80)
+    dither(88, 90, 142, 122)
+    for i, x in enumerate(range(90, 140, 12)):
+        put(FLOWER, x, 94 + (i % 2) * 12)
+
+    img = Image.new("RGB", (W, H))
+    img.putdata([PALETTE[v] for row in g for v in row])
+    out = Path(__file__).with_name("sample_town.png")
+    img.save(out)
+    print(f"-> {out}")
+
+
+if __name__ == "__main__":
+    main()
