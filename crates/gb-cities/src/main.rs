@@ -74,6 +74,9 @@ struct Args {
     /// Ink pen colour
     #[arg(long, default_value = "#000000", help_heading = "Ink")]
     ink_pen: String,
+    /// Ink pen width in mm (display only) [default: --stroke-mm]
+    #[arg(long, help_heading = "Ink")]
+    ink_stroke_mm: Option<f64>,
 
     /// Remove areas of one colour smaller than this many pixels (0 = keep all)
     #[arg(long, default_value_t = 0, help_heading = "Cleanup")]
@@ -149,6 +152,7 @@ fn options(args: &Args) -> Result<Options, String> {
         join: args.join.max(0.0),
         ink: !args.no_ink,
         ink_pen: colour(&args.ink_pen)?,
+        ink_stroke_mm: args.ink_stroke_mm,
         shade: !args.no_shade,
         accent: args
             .accent

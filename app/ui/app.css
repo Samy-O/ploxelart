@@ -79,9 +79,10 @@ body {
 }
 .tone-card wa-radio {
   font-family: var(--wa-font-family-code);
+  --wa-form-control-padding-inline: 0.6em;
 }
 .accent-body {
-  padding-left: var(--wa-space-m);
+  padding-left: var(--wa-space-s);
   border-left: var(--wa-border-width-m) solid #c2410c;
 }
 .pair {
@@ -187,12 +188,9 @@ body.dragging .stage-area {
 .accent-body {
   flex-wrap: nowrap;
 }
-.accent-body wa-select {
-  flex: 1;
-  min-width: 0;
-}
-/* Pen pickers in card headers: the label is for screen readers only. */
-.card-head wa-color-picker::part(form-control-label) {
+/* Pen pickers: the label is for screen readers only. */
+.card-head wa-color-picker::part(form-control-label),
+.accent-pen::part(form-control-label) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -200,5 +198,9 @@ body.dragging .stage-area {
   clip-path: inset(50%);
 }
 .accent-body wa-number-input {
-  width: 7ch;
+  width: 6ch;
+  --wa-form-control-padding-inline: 0.6em;
+}
+.pen-size {
+  width: 14ch;
 }

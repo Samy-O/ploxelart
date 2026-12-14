@@ -53,6 +53,10 @@
           </span>
         </div>
         <div class="card-body wa-stack wa-gap-s">
+          <wa-number-input id="ink-stroke-mm" class="opt pen-size" label="Pen size" size="s" without-steppers
+                           value="0.4" min="0.05" max="3" step="0.05" disabled>
+            <span slot="end" class="unit">mm</span>
+          </wa-number-input>
           <wa-select id="lone-pixels" class="opt" label="Lone pixels" size="s" value="dash" disabled
                      hint="Ink pixels outside straight runs: dots and diagonal steps.">
             <wa-option value="dash">Short dash</wa-option>
@@ -91,7 +95,7 @@
                            value="0" min="0" max="16" step="1" disabled>
             <span slot="end" class="unit">×</span>
           </wa-number-input>
-          <wa-number-input id="stroke-mm" class="opt" label="Pen width" hint="Line width in the SVG, for display only."
+          <wa-number-input id="stroke-mm" class="opt" label="Hatching pen size" hint="Line width of the shading and accent passes in the SVG."
                            value="0.4" min="0.05" max="3" step="0.05" disabled>
             <span slot="end" class="unit">mm</span>
           </wa-number-input>

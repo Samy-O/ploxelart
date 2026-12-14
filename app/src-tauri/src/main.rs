@@ -52,6 +52,7 @@ struct UiOptions {
     join: f64,
     ink: bool,
     ink_pen: Option<String>,
+    ink_stroke_mm: Option<f64>,
     shade: bool,
     #[serde(default)]
     accent: Vec<UiAccent>,
@@ -160,6 +161,7 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
         join: o.join.max(0.0),
         ink: o.ink,
         ink_pen: pen(o.ink_pen.as_deref(), INK_PEN)?,
+        ink_stroke_mm: o.ink_stroke_mm.filter(|w| *w > 0.0),
         shade: o.shade,
         accent: o
             .accent

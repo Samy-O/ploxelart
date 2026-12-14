@@ -171,6 +171,8 @@ pub struct Options {
     pub ink: bool,
     /// Pen colour of the ink layer.
     pub ink_pen: Colour,
+    /// Pen width of the ink layer in mm (display only); `None`: `stroke_mm`.
+    pub ink_stroke_mm: Option<f64>,
     /// Draw the shade layer.
     pub shade: bool,
     /// Accent passes, drawn in their own layer. Empty: no accent layer.
@@ -194,6 +196,7 @@ impl Default for Options {
             join: 1.0,
             ink: true,
             ink_pen: INK_PEN,
+            ink_stroke_mm: None,
             shade: true,
             accent: Vec::new(),
         }
@@ -218,6 +221,8 @@ pub struct Layer {
     /// layer is split over several pens.
     pub name: String,
     pub pen: Colour,
+    /// Pen width in mm, written into the SVG (display only).
+    pub stroke_mm: f64,
     pub polylines: Vec<Polyline>,
 }
 
@@ -267,7 +272,7 @@ pub fn convert(img: &DynamicImage, opts: &Options) -> Result<Conversion, String>
         }
     }
     let (height, width) = (grid.len(), grid.first().map_or(0, |r| r.len()));
-    let svg = render_svg(&layers, width, height, opts.pixel_mm, opts.stroke_mm);
+    let svg = render_svg(&layers, width, height, opts.pixel_mm);
     Ok(Conversion {
         width,
         height,
@@ -852,7 +857,7 @@ pub fn plot_layers(grid: &Grid, styles: &[ToneStyle], opts: &Options) -> Vec<Lay
             let lines = order_and_chain(&segs, &mask, st.spacing as f64 * 1.05 * opts.join);
             passes.push((st.pen, lines));
         }
-        push_by_pen(&mut layers, "shade", SHADE_PEN, passes);
+        push_by_pen(&mut layers, "shade", SHADE_PEN, opts.stroke_mm, passes);
     }
     if !opts.accent.is_empty() {
         let mut passes = Vec::new();
@@ -867,7 +872,7 @@ pub fn plot_layers(grid: &Grid, styles: &[ToneStyle], opts: &Options) -> Vec<Lay
             let lines = order_and_chain(&segs, &mask, spacing as f64 * 1.05 * opts.join);
             passes.push((a.pen, lines));
         }
-        push_by_pen(&mut layers, "accent", ACCENT_PEN, passes);
+        push_by_pen(&mut layers, "accent", ACCENT_PEN, opts.stroke_mm, passes);
     }
     if opts.ink {
         let mask = tone_mask(grid, 0);
@@ -879,6 +884,7 @@ pub fn plot_layers(grid: &Grid, styles: &[ToneStyle], opts: &Options) -> Vec<Lay
         layers.push(Layer {
             name: "ink".into(),
             pen: opts.ink_pen,
+            stroke_mm: opts.ink_stroke_mm.unwrap_or(opts.stroke_mm),
             polylines: ink,
         });
     }
@@ -891,6 +897,7 @@ fn push_by_pen(
     layers: &mut Vec<Layer>,
     kind: &str,
     default_pen: Colour,
+    stroke_mm: f64,
     passes: Vec<(Colour, Vec<Polyline>)>,
 ) {
     let mut groups: Vec<(Colour, Vec<Polyline>)> = Vec::new();
@@ -913,6 +920,7 @@ fn push_by_pen(
         layers.push(Layer {
             name,
             pen,
+            stroke_mm,
             polylines,
         });
     }
@@ -929,7 +937,7 @@ fn py_float(v: f64) -> String {
 }
 
 /// SVG in millimetres, one Inkscape layer per plotter layer.
-pub fn render_svg(layers: &[Layer], w: usize, h: usize, pixel_mm: f64, stroke_mm: f64) -> String {
+pub fn render_svg(layers: &[Layer], w: usize, h: usize, pixel_mm: f64) -> String {
     let p = pixel_mm;
     let (wf, hf) = (w as f64, h as f64);
     let mut s = String::new();
@@ -950,7 +958,7 @@ pub fn render_svg(layers: &[Layer], w: usize, h: usize, pixel_mm: f64, stroke_mm
              stroke-width=\"{sw}\" stroke-linecap=\"round\" stroke-linejoin=\"round\">",
             n = layer.name,
             c = hex(layer.pen),
-            sw = py_float(stroke_mm)
+            sw = py_float(layer.stroke_mm)
         );
         for pl in &layer.polylines {
             s.push_str("<path d=\"M");
@@ -1109,6 +1117,7 @@ mod tests {
         let opts = Options {
             pens: Some(vec![[255, 0, 0], SHADE_PEN]),
             ink_pen: [0, 0, 255],
+            ink_stroke_mm: Some(0.8),
             ..Options::default()
         };
         let out = convert(&sample(), &opts).unwrap();
@@ -1119,7 +1128,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["shade-ff0000", "shade-3f9aa5", "ink"]
         );
-        assert!(out.svg.contains("stroke=\"#0000ff\""));
+        assert!(out.svg.contains("stroke=\"#0000ff\" stroke-width=\"0.8\""));
         assert_eq!(parse_colour("#F00"), Some([255, 0, 0]));
         assert_eq!(parse_colour("3f9aa5"), Some(SHADE_PEN));
         assert_eq!(parse_colour("#12345"), None);

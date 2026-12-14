@@ -23,6 +23,7 @@ const ANGLES = [
 const DEFAULTS = {
   "layer-ink": true,
   "ink-pen": "#000000",
+  "ink-stroke-mm": "0.4",
   "pixel-mm": "0.6",
   "dither-merge": 2,
   "lone-pixels": "dash",
@@ -132,6 +133,7 @@ function readOptions() {
     join: num("join", 1),
     ink: $("layer-ink").checked,
     inkPen: $("ink-pen").value || "#000000",
+    inkStrokeMm: num("ink-stroke-mm", 0.4, { allowZero: false }),
     shade: toneOverrides ? toneOverrides.some((t) => t.spacing > 0) : true,
     accent: readAccent(),
   };
@@ -153,6 +155,14 @@ function penPicker(cls, label, value) {
   });
   picker.setAttribute("value", value);
   return picker;
+}
+
+function angleButtons(cls, value, extra = []) {
+  const group = el("wa-radio-group", { class: cls, label: "Angle", orientation: "horizontal", size: "s", value });
+  for (const a of [...extra, ...ANGLES]) {
+    group.append(el("wa-radio", { appearance: "button", value: a.value, title: a.label, "aria-label": a.label }, a.glyph));
+  }
+  return group;
 }
 
 function numberInput(cls, label, value, min) {
@@ -190,30 +200,27 @@ function buildToneControls(midTones) {
     const body = el("div", { class: "card-body wa-stack wa-gap-s" });
     const row = el("div", { class: "tone-row wa-cluster wa-gap-s wa-align-items-end" });
     const spacing = numberInput("tone-spacing", "Spacing", tone.spacing || 2, "1");
-    const angle = el("wa-radio-group", { class: "tone-angle", label: "Angle", orientation: "horizontal", size: "s", value: String(tone.angle) });
-    for (const a of ANGLES) {
-      const radio = el("wa-radio", { appearance: "button", value: a.value, title: a.label, "aria-label": a.label }, a.glyph);
-      angle.append(radio);
-    }
+    const angle = angleButtons("tone-angle", String(tone.angle));
     row.append(spacing, angle);
     spacing.value = String(tone.spacing || 2);
 
     const cross = el("wa-switch", { class: "tone-cross", size: "s", checked: tone.cross }, "Crosshatch");
-    const accent = el("wa-switch", {
-      class: "tone-accent", size: "s",
-      hint: "Extra hatching in its own layer, for a darker or second-colour pen.",
-    }, "Accent pass");
+    const accentHead = el("div", { class: "wa-split wa-align-items-center" });
+    const accent = el("wa-switch", { class: "tone-accent", size: "s" }, "Accent pass");
+    const accentPen = penPicker("accent-pen", `Tone ${tone.level} accent pen colour`, ACCENT_PEN);
+    accentHead.append(accent, accentPen);
+    const accentHint = el("span", { class: "wa-body-xs wa-color-text-quiet" },
+      "Extra hatching in its own layer, for a darker or second-colour pen.");
 
     const accentBody = el("div", { class: "accent-body tone-row wa-cluster wa-gap-s wa-align-items-end" });
     const accentSpacing = numberInput("accent-spacing", "Spacing", 2, "1");
-    const accentAngle = el("wa-select", { class: "accent-angle", label: "Angle", size: "s", value: "across" });
-    accentAngle.append(el("wa-option", { value: "across" }, "Across"));
-    for (const a of ANGLES) accentAngle.append(el("wa-option", { value: a.value }, `${a.glyph} ${a.value}°`));
-    const accentPen = penPicker("accent-pen", "Pen", ACCENT_PEN);
-    accentBody.append(accentSpacing, accentAngle, accentPen);
+    const accentAngle = angleButtons("accent-angle", "across", [
+      { value: "across", glyph: "⊥", label: "Across the tone's hatching" },
+    ]);
+    accentBody.append(accentSpacing, accentAngle);
     accentSpacing.value = "2";
 
-    body.append(row, cross, accent, accentBody);
+    body.append(row, cross, accentHead, accentHint, accentBody);
     card.append(head, body);
     list.append(card);
     syncCard(card, tone.spacing > 0);

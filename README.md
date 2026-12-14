@@ -55,6 +55,7 @@ cargo run --release -p gb-cities -- examples/sample_town.png
 | `--accent-angle` | across | accent angle per accent tone, in degrees. By default it crosses each tone's own angle |
 | `--accent-pen` | `#c2410c` | accent pen colour per accent tone |
 | `--ink-pen` | `#000000` | contour pen colour |
+| `--ink-stroke-mm` | `--stroke-mm` | contour pen width written into the SVG (display only) |
 | `--lone-pixels` | `dash` | isolated ink pixels and corner-touching pixels: `dash` (short stroke), `diagonal` (join corner-touching pixels with diagonal lines) or `drop` |
 | `--min-speck` | `0` | areas smaller than this many pixels take the colour around them. `0` keeps everything |
 | `--min-stroke-mm` | `0` | drop hatch strokes shorter than this. Ink is never dropped |
