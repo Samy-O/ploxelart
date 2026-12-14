@@ -193,34 +193,29 @@ function buildToneControls(midTones) {
     const role = i === 0 ? "darkest" : i === midTones.length - 1 ? "lightest" : "";
     title.append(swatch, el("strong", {}, `Tone ${tone.level}`), el("span", { class: "wa-body-xs wa-color-text-quiet" }, role));
     const on = el("wa-switch", { class: "tone-on", size: "s", checked: tone.spacing > 0, "aria-label": `Shade tone ${tone.level}` });
-    const controls = el("span", { class: "wa-cluster wa-gap-s wa-align-items-center" });
-    controls.append(penPicker("tone-pen", `Tone ${tone.level} pen colour`, tone.pen || SHADE_PEN), on);
-    head.append(title, controls);
+    head.append(title, on);
 
     const body = el("div", { class: "card-body wa-stack wa-gap-s" });
-    const row = el("div", { class: "tone-row wa-cluster wa-gap-s wa-align-items-end" });
+    const row = el("div", { class: "tone-row wa-cluster wa-gap-xs wa-align-items-end" });
     const spacing = numberInput("tone-spacing", "Spacing", tone.spacing || 2, "1");
     const angle = angleButtons("tone-angle", String(tone.angle));
-    row.append(spacing, angle);
+    row.append(spacing, angle, penPicker("tone-pen", "Pen", tone.pen || SHADE_PEN));
     spacing.value = String(tone.spacing || 2);
 
     const cross = el("wa-switch", { class: "tone-cross", size: "s", checked: tone.cross }, "Crosshatch");
-    const accentHead = el("div", { class: "wa-split wa-align-items-center" });
     const accent = el("wa-switch", { class: "tone-accent", size: "s" }, "Accent pass");
-    const accentPen = penPicker("accent-pen", `Tone ${tone.level} accent pen colour`, ACCENT_PEN);
-    accentHead.append(accent, accentPen);
     const accentHint = el("span", { class: "wa-body-xs wa-color-text-quiet" },
       "Extra hatching in its own layer, for a darker or second-colour pen.");
 
-    const accentBody = el("div", { class: "accent-body tone-row wa-cluster wa-gap-s wa-align-items-end" });
+    const accentBody = el("div", { class: "accent-body tone-row wa-cluster wa-gap-xs wa-align-items-end" });
     const accentSpacing = numberInput("accent-spacing", "Spacing", 2, "1");
     const accentAngle = angleButtons("accent-angle", "across", [
       { value: "across", glyph: "⊥", label: "Across the tone's hatching" },
     ]);
-    accentBody.append(accentSpacing, accentAngle);
+    accentBody.append(accentSpacing, accentAngle, penPicker("accent-pen", "Pen", ACCENT_PEN));
     accentSpacing.value = "2";
 
-    body.append(row, cross, accentHead, accentHint, accentBody);
+    body.append(row, cross, accent, accentHint, accentBody);
     card.append(head, body);
     list.append(card);
     syncCard(card, tone.spacing > 0);

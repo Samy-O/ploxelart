@@ -46,17 +46,17 @@
             <span id="ink-swatch" class="swatch"></span>
             <strong>Contour</strong>
           </span>
-          <span class="wa-cluster wa-gap-s wa-align-items-center">
-            <wa-color-picker id="ink-pen" class="opt pen" size="s" label="Contour pen colour" value="#000000"
-                             swatches="#000000; #3f9aa5; #c2410c; #2563eb; #dc2626; #16a34a; #7c3aed; #ca8a04; #db2777; #6b7280" without-format-toggle disabled></wa-color-picker>
-            <wa-switch id="layer-ink" class="opt" size="s" checked disabled aria-label="Draw the contour"></wa-switch>
-          </span>
+          <wa-switch id="layer-ink" class="opt" size="s" checked disabled aria-label="Draw the contour"></wa-switch>
         </div>
         <div class="card-body wa-stack wa-gap-s">
+          <div class="tone-row wa-cluster wa-gap-xs wa-align-items-end">
           <wa-number-input id="ink-stroke-mm" class="opt pen-size" label="Pen size" size="s" without-steppers
                            value="0.4" min="0.05" max="3" step="0.05" disabled>
             <span slot="end" class="unit">mm</span>
           </wa-number-input>
+            <wa-color-picker id="ink-pen" class="opt pen" size="s" label="Pen" value="#000000"
+                               swatches="#000000; #3f9aa5; #c2410c; #2563eb; #dc2626; #16a34a; #7c3aed; #ca8a04; #db2777; #6b7280" without-format-toggle disabled></wa-color-picker>
+          </div>
           <wa-select id="lone-pixels" class="opt" label="Lone pixels" size="s" value="dash" disabled
                      hint="Ink pixels outside straight runs: dots and diagonal steps.">
             <wa-option value="dash">Short dash</wa-option>

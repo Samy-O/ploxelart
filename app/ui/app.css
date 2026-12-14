@@ -74,16 +74,16 @@ body {
 .card-off .card-head {
   color: var(--wa-color-text-quiet);
 }
+.tone-row {
+  flex-wrap: nowrap;
+}
 .tone-row wa-number-input {
-  width: 10ch;
+  width: 6ch;
+  --wa-form-control-padding-inline: 0.6em;
 }
 .tone-card wa-radio {
   font-family: var(--wa-font-family-code);
   --wa-form-control-padding-inline: 0.6em;
-}
-.accent-body {
-  padding-left: var(--wa-space-s);
-  border-left: var(--wa-border-width-m) solid #c2410c;
 }
 .pair {
   --min-column-size: 10ch;
@@ -185,22 +185,6 @@ body.dragging .stage-area {
   outline: var(--wa-border-width-l) dashed var(--wa-color-brand-border-loud);
   outline-offset: calc(-1 * var(--wa-space-s));
 }
-.accent-body {
-  flex-wrap: nowrap;
-}
-/* Pen pickers: the label is for screen readers only. */
-.card-head wa-color-picker::part(form-control-label),
-.accent-pen::part(form-control-label) {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.accent-body wa-number-input {
-  width: 6ch;
-  --wa-form-control-padding-inline: 0.6em;
-}
-.pen-size {
+.tone-row wa-number-input.pen-size {
   width: 14ch;
 }
