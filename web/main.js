@@ -308,7 +308,7 @@ async function refresh() {
     try {
       await ready;
       // Let the spinner show before the (synchronous) conversion runs.
-      await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+      await new Promise((r) => setTimeout(r, 16));
       showResult(convertImage(source.bytes, options));
       showError("");
     } catch (err) {
