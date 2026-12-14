@@ -50,12 +50,17 @@ struct Args {
     /// Add the accent layer over these mid-tones, e.g. 1 (a second pass, for a darker or second pen)
     #[arg(long, value_delimiter = ',', help_heading = "Accent layer")]
     accent: Vec<usize>,
-    /// Accent hatch spacing
-    #[arg(long, default_value_t = 2, help_heading = "Accent layer")]
-    accent_hatch: u32,
-    /// Accent angle in degrees [default: across each tone's shading]
-    #[arg(long, allow_hyphen_values = true, help_heading = "Accent layer")]
-    accent_angle: Option<i32>,
+    /// Accent hatch spacing, per accent tone [default: 2]
+    #[arg(long, value_delimiter = ',', help_heading = "Accent layer")]
+    accent_hatch: Vec<u32>,
+    /// Accent angle in degrees, per accent tone [default: across each tone's shading]
+    #[arg(
+        long,
+        value_delimiter = ',',
+        allow_hyphen_values = true,
+        help_heading = "Accent layer"
+    )]
+    accent_angle: Vec<i32>,
 
     /// Ink pixels outside horizontal and vertical runs
     #[arg(long, value_enum, default_value_t = Lone::Dash, help_heading = "Ink")]
@@ -121,16 +126,36 @@ fn options(args: &Args) -> Result<Options, String> {
         join: args.join.max(0.0),
         ink: !args.no_ink,
         shade: !args.no_shade,
-        accent: if args.accent.is_empty() {
-            None
-        } else {
-            Some(Accent {
-                tones: args.accent.clone(),
-                spacing: args.accent_hatch.max(1),
-                angle: args.accent_angle.map(angle).transpose()?,
+        accent: args
+            .accent
+            .iter()
+            .enumerate()
+            .map(|(i, &tone)| {
+                let n = args.accent.len();
+                Ok(Accent {
+                    tone,
+                    spacing: per_accent(&args.accent_hatch, i, n, "accent-hatch")?
+                        .unwrap_or(2)
+                        .max(1),
+                    angle: per_accent(&args.accent_angle, i, n, "accent-angle")?
+                        .map(angle)
+                        .transpose()?,
+                })
             })
-        },
+            .collect::<Result<_, String>>()?,
     })
+}
+
+/// The value for accent pass `i` of `n`: one value applies to all of them.
+fn per_accent<T: Copy>(v: &[T], i: usize, n: usize, flag: &str) -> Result<Option<T>, String> {
+    match v.len() {
+        0 => Ok(None),
+        1 => Ok(Some(v[0])),
+        l if l == n => Ok(Some(v[i])),
+        l => Err(format!(
+            "--{flag} has {l} values for {n} accent tone(s): give 1 or {n}"
+        )),
+    }
 }
 
 fn main() -> ExitCode {

@@ -23,10 +23,10 @@ struct UiTone {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UiAccent {
-    /// Mid-tones, from 1 = darkest.
-    tones: Vec<usize>,
+    /// Mid-tone, from 1 = darkest.
+    tone: usize,
     spacing: u32,
-    /// Degrees, or None to cross each tone's shading.
+    /// Degrees, or None to cross the tone's shading.
     angle: Option<i32>,
 }
 
@@ -46,7 +46,8 @@ struct UiOptions {
     join: f64,
     ink: bool,
     shade: bool,
-    accent: Option<UiAccent>,
+    #[serde(default)]
+    accent: Vec<UiAccent>,
 }
 
 #[derive(Serialize)]
@@ -138,14 +139,17 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
         join: o.join.max(0.0),
         ink: o.ink,
         shade: o.shade,
-        accent: match o.accent {
-            Some(a) if !a.tones.is_empty() => Some(Accent {
-                tones: a.tones,
-                spacing: a.spacing.max(1),
-                angle: a.angle.map(angle).transpose()?,
-            }),
-            _ => None,
-        },
+        accent: o
+            .accent
+            .into_iter()
+            .map(|a| {
+                Ok(Accent {
+                    tone: a.tone,
+                    spacing: a.spacing.max(1),
+                    angle: a.angle.map(angle).transpose()?,
+                })
+            })
+            .collect::<Result<_, String>>()?,
     })
 }
 

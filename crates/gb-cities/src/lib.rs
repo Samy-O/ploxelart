@@ -8,8 +8,9 @@
 //!   tones, at a chosen angle per tone, optionally crosshatched. Checkerboard
 //!   dithering between the lightest mid-tone and the paper colour is merged
 //!   into a flat area first, so it plots as even hatching instead of dots.
-//! * `accent` (optional): an extra hatching pass over chosen tones, in its own
-//!   layer so it can be plotted with a second pen (darker or another colour).
+//! * `accent` (optional): extra hatching passes over chosen tones, in their
+//!   own layer so they can be plotted with a second pen (darker or another
+//!   colour).
 //! * `ink`: pixels of the darkest colour, drawn as single centre-line strokes
 //!   (pixel art's own outlines become clean lines, not boxes).
 //!
@@ -83,21 +84,22 @@ pub enum LonePixels {
     Drop,
 }
 
-/// The optional third layer: an extra hatching pass over chosen tones.
-#[derive(Clone, Debug, PartialEq)]
+/// One pass of the optional third layer: extra hatching over one mid-tone.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Accent {
-    /// Mid-tones to cover, numbered from 1 = darkest mid-tone.
-    pub tones: Vec<usize>,
+    /// Mid-tone to cover, from 1 = darkest mid-tone.
+    pub tone: usize,
     /// Hatch spacing (every Nth line).
     pub spacing: u32,
-    /// Direction; `None` crosses each tone's own shading angle.
+    /// Direction; `None` crosses the tone's own shading angle.
     pub angle: Option<Angle>,
 }
 
-impl Default for Accent {
-    fn default() -> Self {
+impl Accent {
+    /// A pass over `tone` with spacing 2, across the tone's shading.
+    pub fn new(tone: usize) -> Self {
         Accent {
-            tones: vec![1],
+            tone,
             spacing: 2,
             angle: None,
         }
@@ -139,8 +141,8 @@ pub struct Options {
     pub ink: bool,
     /// Draw the shade layer.
     pub shade: bool,
-    /// Draw the accent layer.
-    pub accent: Option<Accent>,
+    /// Accent passes, drawn in their own layer. Empty: no accent layer.
+    pub accent: Vec<Accent>,
 }
 
 impl Default for Options {
@@ -159,7 +161,7 @@ impl Default for Options {
             join: 1.0,
             ink: true,
             shade: true,
-            accent: None,
+            accent: Vec::new(),
         }
     }
 }
@@ -201,13 +203,12 @@ pub struct Conversion {
 pub fn convert(img: &DynamicImage, opts: &Options) -> Result<Conversion, String> {
     let (mut grid, tones, palette) = tone_grid(img, opts.scale, 8, 4);
     let styles = tone_styles(tones, opts)?;
-    if let Some(accent) = &opts.accent {
-        let mids = tones.saturating_sub(2);
-        if let Some(&t) = accent.tones.iter().find(|&&t| t == 0 || t > mids) {
-            return Err(format!(
-                "accent tone {t} does not exist: this image has {mids} mid-tone(s)"
-            ));
-        }
+    let mids = tones.saturating_sub(2);
+    if let Some(a) = opts.accent.iter().find(|a| a.tone == 0 || a.tone > mids) {
+        return Err(format!(
+            "accent tone {} does not exist: this image has {mids} mid-tone(s)",
+            a.tone
+        ));
     }
 
     let paper = tones - 1;
@@ -815,16 +816,20 @@ pub fn plot_layers(grid: &Grid, styles: &[ToneStyle], opts: &Options) -> Vec<Lay
             polylines: shade,
         });
     }
-    if let Some(accent) = &opts.accent {
+    if !opts.accent.is_empty() {
         let mut lines = Vec::new();
-        for st in styles.iter().filter(|st| accent.tones.contains(&st.level)) {
+        for a in &opts.accent {
+            let Some(st) = styles.iter().find(|st| st.level == a.tone) else {
+                continue;
+            };
+            let spacing = a.spacing.max(1);
             let mask = tone_mask(grid, st.level);
-            let angle = accent.angle.unwrap_or(st.angle.perpendicular());
-            let segs = hatch(&mask, accent.spacing, angle);
+            let angle = a.angle.unwrap_or(st.angle.perpendicular());
+            let segs = hatch(&mask, spacing, angle);
             lines.extend(order_and_chain(
                 &segs,
                 &mask,
-                accent.spacing as f64 * 1.05 * opts.join,
+                spacing as f64 * 1.05 * opts.join,
             ));
         }
         layers.push(Layer {
@@ -1042,7 +1047,7 @@ mod tests {
     fn layers_can_be_switched() {
         let opts = Options {
             ink: false,
-            accent: Some(Accent::default()),
+            accent: vec![Accent::new(1)],
             ..Options::default()
         };
         let out = convert(&sample(), &opts).unwrap();
@@ -1052,10 +1057,7 @@ mod tests {
         );
         assert!(!out.layers[1].polylines.is_empty());
         let bad = Options {
-            accent: Some(Accent {
-                tones: vec![3],
-                ..Accent::default()
-            }),
+            accent: vec![Accent::new(3)],
             ..Options::default()
         };
         assert!(convert(&sample(), &bad).is_err());

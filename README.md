@@ -22,7 +22,7 @@ GB Cities comes as a desktop app and as a command-line tool.
 
 ## Desktop app
 
-Open an image (or drop it on the window), adjust the options, and the plotter preview and stroke counts update as you go. Save the result as an SVG.
+Open an image (or drop it on the window), and set up the contour and each tone in its own card: turn it on or off, pick hatch spacing and angle, crosshatch, or add an accent pass. The plotter preview and stroke counts update as you go. Save the result as an SVG.
 
 Installers for Windows, macOS and Linux are attached to each [release](https://github.com/Samy-O/gb-cities/releases).
 
@@ -50,8 +50,8 @@ cargo run --release -p gb-cities -- examples/sample_town.png
 | `--cross` | none | mid-tones to crosshatch, numbered from 1 (darkest), e.g. `--cross 1` |
 | `--dither-merge` | `2` | how strongly checkerboard dithering is merged into flat areas: `0` off, `1` gentle, `2` normal, `3` strong |
 | `--accent` | off | turn on the accent layer for these mid-tones, e.g. `--accent 1` |
-| `--accent-hatch` | `2` | accent hatch spacing, in pixels |
-| `--accent-angle` | across | accent angle in degrees. By default it crosses each tone's own angle |
+| `--accent-hatch` | `2` | accent hatch spacing per accent tone, in pixels. One value applies to all |
+| `--accent-angle` | across | accent angle per accent tone, in degrees. By default it crosses each tone's own angle |
 | `--lone-pixels` | `dash` | isolated ink pixels and corner-touching pixels: `dash` (short stroke), `diagonal` (join corner-touching pixels with diagonal lines) or `drop` |
 | `--min-speck` | `0` | areas smaller than this many pixels take the colour around them. `0` keeps everything |
 | `--min-stroke-mm` | `0` | drop hatch strokes shorter than this. Ink is never dropped |

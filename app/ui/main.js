@@ -8,7 +8,7 @@ const { getCurrentWebview } = window.__TAURI__.webview;
 
 const $ = (id) => document.getElementById(id);
 
-const LAYER_LABELS = { shade: "Shading", accent: "Accent", ink: "Ink" };
+const LAYER_LABELS = { shade: "Shading", accent: "Accent passes", ink: "Contour" };
 const ANGLES = [
   { value: "0", glyph: "―", label: "Horizontal" },
   { value: "45", glyph: "╱", label: "Rising diagonal" },
@@ -17,13 +17,9 @@ const ANGLES = [
 ];
 // Values the controls start with (and return to on Reset).
 const DEFAULTS = {
-  "layer-shade": true,
-  "layer-accent": false,
   "layer-ink": true,
   "pixel-mm": "0.6",
   "dither-merge": 2,
-  "accent-spacing": "2",
-  "accent-angle": "across",
   "lone-pixels": "dash",
   "min-speck": "0",
   "min-stroke-mm": "0",
@@ -77,28 +73,46 @@ function resetControls() {
   }
   toneOverrides = null;
   toneKey = "";
-  $("accent").hidden = true;
+  syncCard($("contour"), $("layer-ink").checked);
 }
 
 function setEnabled(on) {
   for (const el of document.querySelectorAll("#sidebar .opt, #reset")) el.disabled = !on;
 }
 
+// Show a card's options only while its switch is on.
+function syncCard(card, on) {
+  card.classList.toggle("card-off", !on);
+  card.querySelector(".card-body").hidden = !on;
+  const accent = card.querySelector(".tone-accent");
+  if (accent) card.querySelector(".accent-body").hidden = !accent.checked;
+}
+
 function readTones() {
   return [...document.querySelectorAll(".tone-card")].map((card) => ({
-    spacing: Math.max(0, Math.round(Number(card.querySelector(".tone-spacing").value) || 0)),
+    spacing: card.querySelector(".tone-on").checked
+      ? Math.max(0, Math.round(Number(card.querySelector(".tone-spacing").value) || 0))
+      : 0,
     angle: Number(card.querySelector(".tone-angle").value || 135),
     cross: card.querySelector(".tone-cross").checked,
   }));
 }
 
-function readAccentTones() {
-  return [...document.querySelectorAll(".accent-tone")].filter((c) => c.checked).map((c) => Number(c.value));
+// Accent passes of the tones that are on and have one.
+function readAccent() {
+  return [...document.querySelectorAll(".tone-card")]
+    .filter((card) => card.querySelector(".tone-on").checked && card.querySelector(".tone-accent").checked)
+    .map((card) => {
+      const angle = card.querySelector(".accent-angle").value;
+      return {
+        tone: Number(card.dataset.level),
+        spacing: Math.max(1, Math.round(Number(card.querySelector(".accent-spacing").value) || 2)),
+        angle: angle === "across" || !angle ? null : Number(angle),
+      };
+    });
 }
 
 function readOptions() {
-  const accentOn = $("layer-accent").checked;
-  const accentAngle = $("accent-angle").value;
   return {
     pixelMm: num("pixel-mm", 0.6, { allowZero: false }),
     strokeMm: num("stroke-mm", 0.4, { allowZero: false }),
@@ -110,93 +124,80 @@ function readOptions() {
     minStrokeMm: num("min-stroke-mm", 0),
     join: num("join", 1),
     ink: $("layer-ink").checked,
-    shade: $("layer-shade").checked,
-    accent: accentOn
-      ? {
-          tones: readAccentTones(),
-          spacing: Math.max(1, Math.round(num("accent-spacing", 2, { allowZero: false }))),
-          angle: accentAngle === "across" ? null : Number(accentAngle),
-        }
-      : null,
+    shade: toneOverrides ? toneOverrides.some((t) => t.spacing > 0) : true,
+    accent: readAccent(),
   };
 }
 
-// Build one card per mid-tone, and the accent tone checkboxes.
+function el(tag, attrs = {}, text = "") {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === true) node.setAttribute(k, "");
+    else if (v !== false && v != null) node.setAttribute(k, v);
+  }
+  if (text) node.textContent = text;
+  return node;
+}
+
+function numberInput(cls, label, value, min) {
+  const input = el("wa-number-input", {
+    class: cls, label, size: "s", min, max: "12", step: "1", "without-steppers": true,
+  });
+  input.setAttribute("value", String(value));
+  return input;
+}
+
+// One card per mid-tone: on/off, shading, crosshatch, and an optional accent pass.
 function buildToneControls(midTones) {
   const list = $("tone-list");
   list.replaceChildren();
-  const accentGroup = $("accent-tones");
-  const keepAccent = new Set(readAccentTones());
-  accentGroup.replaceChildren();
 
   if (!midTones.length) {
-    const note = document.createElement("p");
-    note.className = "wa-body-s wa-color-text-quiet tone-note";
-    note.textContent = "This image has no mid-tones to shade.";
-    list.append(note);
+    list.append(el("p", { class: "wa-body-s wa-color-text-quiet" }, "This image has no mid-tones to shade."));
   }
 
   midTones.forEach((tone, i) => {
-    const card = document.createElement("div");
-    card.className = "tone-card wa-stack wa-gap-xs";
+    const card = el("section", { class: "tone-card wa-stack wa-gap-s" });
+    card.dataset.level = String(tone.level);
 
-    const head = document.createElement("div");
-    head.className = "wa-cluster wa-gap-xs wa-align-items-center";
-    const swatch = document.createElement("span");
-    swatch.className = "swatch";
+    const head = el("div", { class: "card-head wa-split" });
+    const title = el("span", { class: "wa-cluster wa-gap-xs wa-align-items-center" });
+    const swatch = el("span", { class: "swatch" });
     swatch.style.setProperty("--swatch", tone.colour);
-    const name = document.createElement("strong");
-    name.textContent = `Tone ${tone.level}`;
-    const role = document.createElement("span");
-    role.className = "wa-body-xs wa-color-text-quiet";
-    role.textContent = i === 0 ? "darkest" : i === midTones.length - 1 ? "lightest" : "";
-    head.append(swatch, name, role);
+    const role = i === 0 ? "darkest" : i === midTones.length - 1 ? "lightest" : "";
+    title.append(swatch, el("strong", {}, `Tone ${tone.level}`), el("span", { class: "wa-body-xs wa-color-text-quiet" }, role));
+    const on = el("wa-switch", { class: "tone-on", size: "s", checked: tone.spacing > 0, "aria-label": `Shade tone ${tone.level}` });
+    head.append(title, on);
 
-    const row = document.createElement("div");
-    row.className = "tone-row wa-cluster wa-gap-s wa-align-items-end";
-    const spacing = document.createElement("wa-number-input");
-    spacing.className = "tone-spacing";
-    spacing.setAttribute("label", "Spacing");
-    spacing.setAttribute("size", "s");
-    spacing.setAttribute("min", "0");
-    spacing.setAttribute("max", "12");
-    spacing.setAttribute("step", "1");
-    spacing.setAttribute("value", String(tone.spacing));
-    spacing.setAttribute("without-steppers", "");
-
-    const angle = document.createElement("wa-radio-group");
-    angle.className = "tone-angle";
-    angle.setAttribute("label", "Angle");
-    angle.setAttribute("orientation", "horizontal");
-    angle.setAttribute("size", "s");
-    angle.setAttribute("value", String(tone.angle));
+    const body = el("div", { class: "card-body wa-stack wa-gap-s" });
+    const row = el("div", { class: "tone-row wa-cluster wa-gap-s wa-align-items-end" });
+    const spacing = numberInput("tone-spacing", "Spacing", tone.spacing || 2, "1");
+    const angle = el("wa-radio-group", { class: "tone-angle", label: "Angle", orientation: "horizontal", size: "s", value: String(tone.angle) });
     for (const a of ANGLES) {
-      const radio = document.createElement("wa-radio");
-      radio.setAttribute("appearance", "button");
-      radio.setAttribute("value", a.value);
-      radio.title = a.label;
-      radio.setAttribute("aria-label", a.label);
-      radio.textContent = a.glyph;
+      const radio = el("wa-radio", { appearance: "button", value: a.value, title: a.label, "aria-label": a.label }, a.glyph);
       angle.append(radio);
     }
     row.append(spacing, angle);
-    spacing.value = String(tone.spacing);
+    spacing.value = String(tone.spacing || 2);
 
-    const cross = document.createElement("wa-switch");
-    cross.className = "tone-cross";
-    cross.setAttribute("size", "s");
-    if (tone.cross) cross.setAttribute("checked", "");
-    cross.textContent = "Crosshatch";
+    const cross = el("wa-switch", { class: "tone-cross", size: "s", checked: tone.cross }, "Crosshatch");
+    const accent = el("wa-switch", {
+      class: "tone-accent", size: "s",
+      hint: "Extra hatching in its own layer, for a darker or second-colour pen.",
+    }, "Accent pass");
 
-    card.append(head, row, cross);
+    const accentBody = el("div", { class: "accent-body tone-row wa-cluster wa-gap-s wa-align-items-end" });
+    const accentSpacing = numberInput("accent-spacing", "Spacing", 2, "1");
+    const accentAngle = el("wa-select", { class: "accent-angle", label: "Angle", size: "s", value: "across" });
+    accentAngle.append(el("wa-option", { value: "across" }, "Across"));
+    for (const a of ANGLES) accentAngle.append(el("wa-option", { value: a.value }, `${a.glyph} ${a.value}°`));
+    accentBody.append(accentSpacing, accentAngle);
+    accentSpacing.value = "2";
+
+    body.append(row, cross, accent, accentBody);
+    card.append(head, body);
     list.append(card);
-
-    const box = document.createElement("wa-checkbox");
-    box.className = "accent-tone";
-    box.value = String(tone.level);
-    if (keepAccent.size ? keepAccent.has(tone.level) : i === 0) box.setAttribute("checked", "");
-    box.textContent = `Tone ${tone.level}`;
-    accentGroup.append(box);
+    syncCard(card, tone.spacing > 0);
   });
 }
 
@@ -250,6 +251,7 @@ function showResult(r) {
     toneKey = key;
     buildToneControls(r.midTones);
   }
+  $("ink-swatch").style.setProperty("--swatch", r.palette[0]);
   renderPlot(r.svg);
   $("stage").style.setProperty("--art-ratio", `${r.width} / ${r.height}`);
   $("stat-size").textContent = `${r.widthMm.toFixed(0)} × ${r.heightMm.toFixed(0)} mm`;
@@ -346,8 +348,12 @@ for (const type of ["input", "change"]) {
   $("sidebar").addEventListener(type, (event) => {
     if (!sourcePath) return;
     const t = event.target;
-    if (t.closest?.(".tone-card")) toneOverrides = readTones();
-    if (t.id === "layer-accent") $("accent").hidden = !t.checked;
+    const card = t.closest?.(".tone-card");
+    if (card) {
+      syncCard(card, card.querySelector(".tone-on").checked);
+      toneOverrides = readTones();
+    }
+    if (t.id === "layer-ink") syncCard($("contour"), t.checked);
     scheduleRefresh();
   });
 }

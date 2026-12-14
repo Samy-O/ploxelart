@@ -40,75 +40,49 @@
         </wa-button>
       </div>
 
-      <section class="wa-stack wa-gap-s">
-        <h2 class="wa-heading-xs">Layers</h2>
-        <wa-switch id="layer-shade" class="opt" checked disabled>Shading</wa-switch>
-        <wa-switch id="layer-accent" class="opt" disabled
-                   hint="Extra hatching on chosen tones, for a darker or second-colour pen.">Accent</wa-switch>
-        <wa-switch id="layer-ink" class="opt" checked disabled>Ink outlines</wa-switch>
-      </section>
-
-      <section class="wa-stack wa-gap-m">
-        <h2 class="wa-heading-xs">Paper</h2>
-        <wa-number-input id="pixel-mm" class="opt" label="Pixel size" hint="Size of one art pixel on paper."
-                         value="0.6" min="0.1" max="10" step="0.05" disabled>
-          <span slot="end" class="unit">mm</span>
-        </wa-number-input>
-      </section>
-
-      <section id="shading" class="wa-stack wa-gap-m">
-        <h2 class="wa-heading-xs">Shading</h2>
-        <div id="tone-list" class="wa-stack wa-gap-s"></div>
-        <wa-slider id="dither-merge" class="opt" label="Dither merging" min="0" max="3" step="1" value="2"
-                   with-markers hint="How readily checkerboard patterns become even hatching." disabled>
-          <span slot="reference">Off</span>
-          <span slot="reference">Gentle</span>
-          <span slot="reference">Normal</span>
-          <span slot="reference">Strong</span>
-        </wa-slider>
-      </section>
-
-      <section id="accent" class="wa-stack wa-gap-m" hidden>
-        <h2 class="wa-heading-xs">Accent</h2>
-        <wa-checkbox-group id="accent-tones" label="Tones" orientation="horizontal"></wa-checkbox-group>
-        <div class="wa-grid wa-gap-s pair">
-          <wa-number-input id="accent-spacing" class="opt" label="Spacing" value="2" min="1" max="12" step="1" without-steppers></wa-number-input>
-          <wa-select id="accent-angle" class="opt" label="Angle" value="across">
-            <wa-option value="across">Across</wa-option>
-            <wa-option value="0">― 0°</wa-option>
-            <wa-option value="45">╱ 45°</wa-option>
-            <wa-option value="90">│ 90°</wa-option>
-            <wa-option value="135">╲ 135°</wa-option>
+      <section id="contour" class="layer-card wa-stack wa-gap-s">
+        <div class="card-head wa-split">
+          <span class="wa-cluster wa-gap-xs wa-align-items-center">
+            <span id="ink-swatch" class="swatch"></span>
+            <strong>Contour</strong>
+          </span>
+          <wa-switch id="layer-ink" class="opt" size="s" checked disabled aria-label="Draw the contour"></wa-switch>
+        </div>
+        <div class="card-body wa-stack wa-gap-s">
+          <wa-select id="lone-pixels" class="opt" label="Lone pixels" size="s" value="dash" disabled
+                     hint="Ink pixels outside straight runs: dots and diagonal steps.">
+            <wa-option value="dash">Short dash</wa-option>
+            <wa-option value="diagonal">Join diagonals</wa-option>
+            <wa-option value="drop">Leave out</wa-option>
           </wa-select>
         </div>
       </section>
 
-      <section class="wa-stack wa-gap-m">
-        <h2 class="wa-heading-xs">Ink</h2>
-        <wa-select id="lone-pixels" class="opt" label="Lone pixels" value="dash" disabled
-                   hint="Ink pixels outside straight runs: dots and diagonal steps.">
-          <wa-option value="dash">Short dash</wa-option>
-          <wa-option value="diagonal">Join diagonals</wa-option>
-          <wa-option value="drop">Leave out</wa-option>
-        </wa-select>
-      </section>
+      <div id="tone-list" class="wa-stack wa-gap-l"></div>
 
-      <section class="wa-stack wa-gap-m">
-        <h2 class="wa-heading-xs">Cleanup</h2>
-        <wa-number-input id="min-speck" class="opt" label="Remove specks" value="0" min="0" max="64" step="1" disabled
-                         hint="Areas smaller than this take the colour around them. 0 keeps all.">
-          <span slot="end" class="unit">px</span>
-        </wa-number-input>
-        <wa-number-input id="min-stroke-mm" class="opt" label="Shortest hatch stroke" value="0" min="0" max="20" step="0.25" disabled
-                         hint="Hatching strokes shorter than this are left out.">
-          <span slot="end" class="unit">mm</span>
-        </wa-number-input>
-        <wa-slider id="join" class="opt" label="Pen-down joins" min="0" max="3" step="0.25" value="1" with-tooltip disabled
-                   hint="How far apart lines can be and still be drawn without lifting the pen. 0 always lifts."></wa-slider>
-      </section>
-
-      <wa-details summary="Advanced">
+      <wa-details summary="More settings">
         <div class="wa-stack wa-gap-m">
+          <wa-number-input id="pixel-mm" class="opt" label="Pixel size" hint="Size of one art pixel on paper."
+                           value="0.6" min="0.1" max="10" step="0.05" disabled>
+            <span slot="end" class="unit">mm</span>
+          </wa-number-input>
+          <wa-slider id="dither-merge" class="opt" label="Dither merging" min="0" max="3" step="1" value="2"
+                     with-markers hint="How readily checkerboard patterns become even hatching." disabled>
+            <span slot="reference">Off</span>
+            <span slot="reference">Gentle</span>
+            <span slot="reference">Normal</span>
+            <span slot="reference">Strong</span>
+          </wa-slider>
+          <wa-number-input id="min-speck" class="opt" label="Remove specks" value="0" min="0" max="64" step="1" disabled
+                           hint="Areas smaller than this take the colour around them. 0 keeps all.">
+            <span slot="end" class="unit">px</span>
+          </wa-number-input>
+          <wa-number-input id="min-stroke-mm" class="opt" label="Shortest hatch stroke" value="0" min="0" max="20" step="0.25" disabled
+                           hint="Hatching strokes shorter than this are left out.">
+            <span slot="end" class="unit">mm</span>
+          </wa-number-input>
+          <wa-slider id="join" class="opt" label="Pen-down joins" min="0" max="3" step="0.25" value="1" with-tooltip disabled
+                     hint="How far apart lines can be and still be drawn without lifting the pen. 0 always lifts."></wa-slider>
           <wa-number-input id="scale" class="opt" label="Image scale" hint="Image pixels per art pixel. 0 detects it."
                            value="0" min="0" max="16" step="1" disabled>
             <span slot="end" class="unit">×</span>

@@ -61,17 +61,28 @@ body {
   font-size: var(--wa-font-size-s);
 }
 
+.layer-card,
 .tone-card {
-  padding: var(--wa-space-s) var(--wa-space-m);
+  padding: var(--wa-space-s) var(--wa-space-m) var(--wa-space-m);
   border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
   border-radius: var(--wa-border-radius-m);
   background: var(--wa-color-surface-raised);
+}
+.card-head strong {
+  font-size: var(--wa-font-size-m);
+}
+.card-off .card-head {
+  color: var(--wa-color-text-quiet);
 }
 .tone-row wa-number-input {
   width: 10ch;
 }
 .tone-card wa-radio {
   font-family: var(--wa-font-family-code);
+}
+.accent-body {
+  padding-left: var(--wa-space-m);
+  border-left: var(--wa-border-width-m) solid #c2410c;
 }
 .pair {
   --min-column-size: 10ch;
@@ -172,4 +183,11 @@ body {
 body.dragging .stage-area {
   outline: var(--wa-border-width-l) dashed var(--wa-color-brand-border-loud);
   outline-offset: calc(-1 * var(--wa-space-s));
+}
+.accent-body {
+  flex-wrap: nowrap;
+}
+.accent-body wa-select {
+  flex: 1;
+  min-width: 0;
 }
