@@ -31,7 +31,9 @@ pub type Polyline = Vec<Pt>;
 /// A pen colour, as RGB.
 pub type Colour = [u8; 3];
 
-/// Default pens: shading, accent passes and the contour.
+/// Default pens: shading (when a tone's own colour is not known), accent
+/// passes and the contour. Each tone's shading defaults to its colour in the
+/// image.
 pub const SHADE_PEN: Colour = [0x3f, 0x9a, 0xa5];
 pub const ACCENT_PEN: Colour = [0xc2, 0x41, 0x0c];
 pub const INK_PEN: Colour = [0, 0, 0];
@@ -152,7 +154,7 @@ pub struct Options {
     /// Mid-tones (from 1 = darkest) that also get hatching at the perpendicular angle.
     pub cross: Vec<usize>,
     /// Pen colour per mid-tone, darkest first. One value applies to all tones.
-    /// `None`: [`SHADE_PEN`] for all.
+    /// `None`: each tone's own colour in the image.
     pub pens: Option<Vec<Colour>>,
     /// Dither merging: 0 = off, 1 = gentle, 2 = normal, 3 = strong.
     pub dither_merge: u8,
@@ -245,7 +247,7 @@ pub struct Conversion {
 /// Convert a bitmap into a plotter drawing.
 pub fn convert(img: &DynamicImage, opts: &Options) -> Result<Conversion, String> {
     let (mut grid, tones, palette) = tone_grid(img, opts.scale, 8, 4);
-    let styles = tone_styles(tones, opts)?;
+    let styles = tone_styles(tones, &palette, opts)?;
     let mids = tones.saturating_sub(2);
     if let Some(a) = opts.accent.iter().find(|a| a.tone == 0 || a.tone > mids) {
         return Err(format!(
@@ -805,8 +807,13 @@ fn per_tone<T: Clone>(name: &str, values: &[T], mids: usize) -> Result<Vec<T>, S
     }
 }
 
-/// Resolve the shading of each mid-tone from the options.
-pub fn tone_styles(tones: usize, opts: &Options) -> Result<Vec<ToneStyle>, String> {
+/// Resolve the shading of each mid-tone from the options. `palette` holds
+/// each tone's colour in the image (darkest first), for the default pens.
+pub fn tone_styles(
+    tones: usize,
+    palette: &[Colour],
+    opts: &Options,
+) -> Result<Vec<ToneStyle>, String> {
     let mids = tones.saturating_sub(2);
     if mids == 0 {
         return Ok(Vec::new());
@@ -824,7 +831,9 @@ pub fn tone_styles(tones: usize, opts: &Options) -> Result<Vec<ToneStyle>, Strin
     };
     let pens = match opts.pens.as_deref() {
         Some(v) if !v.is_empty() => per_tone("pen", v, mids)?,
-        _ => vec![SHADE_PEN; mids],
+        _ => (1..=mids)
+            .map(|level| palette.get(level).copied().unwrap_or(SHADE_PEN))
+            .collect(),
     };
     if let Some(&t) = opts.cross.iter().find(|&&t| t == 0 || t > mids) {
         return Err(format!(
@@ -1076,21 +1085,21 @@ mod tests {
     #[test]
     fn default_tone_styles() {
         let o = Options::default();
-        let s = tone_styles(4, &o).unwrap();
+        let s = tone_styles(4, &[], &o).unwrap();
         assert_eq!(s.iter().map(|t| t.spacing).collect::<Vec<_>>(), vec![2, 4]);
         assert!(s.iter().all(|t| t.angle == Angle::Down && !t.cross));
-        assert!(tone_styles(2, &o).unwrap().is_empty());
+        assert!(tone_styles(2, &[], &o).unwrap().is_empty());
         let bad = Options {
             hatch: Some(vec![1, 2, 3]),
             ..Options::default()
         };
-        assert!(tone_styles(4, &bad).is_err());
+        assert!(tone_styles(4, &[], &bad).is_err());
         let one = Options {
             hatch: Some(vec![3]),
             angles: Some(vec![Angle::Up]),
             ..Options::default()
         };
-        assert!(tone_styles(4, &one)
+        assert!(tone_styles(4, &[], &one)
             .unwrap()
             .iter()
             .all(|t| t.spacing == 3 && t.angle == Angle::Up));
@@ -1125,7 +1134,7 @@ mod tests {
                 .iter()
                 .map(|l| l.name.as_str())
                 .collect::<Vec<_>>(),
-            vec!["shade", "ink"]
+            vec!["shade-75c0c9", "shade-c0aec7", "ink"]
         );
         assert!(out.layers.iter().all(|l| !l.polylines.is_empty()));
         assert!(out.svg.starts_with("<?xml") && out.svg.trim_end().ends_with("</svg>"));
@@ -1166,9 +1175,9 @@ mod tests {
                 .iter()
                 .map(|l| l.name.as_str())
                 .collect::<Vec<_>>(),
-            vec!["shade", "accent"]
+            vec!["shade-75c0c9", "shade-c0aec7", "accent"]
         );
-        assert!(!out.layers[1].polylines.is_empty());
+        assert!(!out.layers[2].polylines.is_empty());
         let bad = Options {
             accent: vec![Accent::new(3)],
             ..Options::default()

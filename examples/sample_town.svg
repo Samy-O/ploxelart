@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="192.00mm" height="172.80mm" viewBox="0 0 192.000 172.800">
-<g id="shade" inkscape:groupmode="layer" inkscape:label="shade" fill="none" stroke="#3f9aa5" stroke-width="0.4" stroke-linecap="round" stroke-linejoin="round">
+<g id="shade-75c0c9" inkscape:groupmode="layer" inkscape:label="shade-75c0c9" fill="none" stroke="#75c0c9" stroke-width="0.4" stroke-linecap="round" stroke-linejoin="round">
 <path d="M2.400,2.400 L3.600,3.600"/>
 <path d="M2.400,3.600 L1.800,3.000"/>
 <path d="M3.600,4.800 L6.000,7.200"/>
@@ -1858,6 +1858,8 @@
 <path d="M153.000,124.200 L152.400,123.600 L152.400,124.800 L153.000,125.400 L152.400,126.000 L153.000,126.600 L152.400,127.200 L153.000,127.800"/>
 <path d="M109.200,157.200 L108.600,156.600"/>
 <path d="M108.000,157.200 L108.600,157.800 L107.400,157.800 L106.800,157.200"/>
+</g>
+<g id="shade-c0aec7" inkscape:groupmode="layer" inkscape:label="shade-c0aec7" fill="none" stroke="#c0aec7" stroke-width="0.4" stroke-linecap="round" stroke-linejoin="round">
 <path d="M1.800,9.000 L2.400,9.600"/>
 <path d="M6.600,9.000 L7.200,9.600"/>
 <path d="M9.600,9.600 L10.800,10.800"/>

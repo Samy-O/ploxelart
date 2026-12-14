@@ -9,7 +9,7 @@ A small pixel art to plot art web app. It turns pixel-art bitmaps into clean SVG
 Tracing pixel art the usual way, with outline or centreline tracing, or a hatch for every pixel, gives either blobby shapes or tens of thousands of tiny strokes. PloxelArt instead draws the art the way a pen would:
 
 - **Ink layer:** the darkest colour, usually the outlines, becomes single centre-line strokes. A 1-pixel outline is one line, not a row of boxes.
-- **Shade layer:** each mid-tone gets hatching clipped to its pixels, denser for darker tones. Each tone has its own angle (0°, 45°, 90° or 135°, which follow the pixel grid) and can be crosshatched.
+- **Shade layer:** each mid-tone gets hatching clipped to its pixels, denser for darker tones, drawn by default in the tone's own colour. Each tone has its own angle (0°, 45°, 90° or 135°, which follow the pixel grid) and can be crosshatched.
 - **Dither merging:** checkerboard dithering between the lightest mid-tone and the paper is merged into a flat area first, so it plots as even hatching instead of thousands of dots.
 - **Fewer pen lifts:** strokes are ordered nearest-first, and neighbouring hatch lines are joined without lifting the pen when the join stays inside the same tone.
 - **Accent layer (optional):** an extra hatching pass over chosen tones, in a layer of its own. Plot it with the same pen to darken dense areas, or with a second colour.
@@ -50,7 +50,7 @@ cargo run --release -p ploxelart -- examples/sample_town.png
 | `--hatch` | `2,4` for 4 tones | hatch spacing per mid-tone, darkest first, in pixels (1 = densest). `0` leaves a tone blank, e.g. `--hatch 2,0`. One value applies to every tone |
 | `--angle` | `135` | hatch angle per mid-tone, in degrees: `0`, `45`, `90` or `135`, e.g. `--angle 135,45`. One value applies to every tone |
 | `--cross` | none | mid-tones to crosshatch, numbered from 1 (darkest), e.g. `--cross 1` |
-| `--pen` | `#3f9aa5` | pen colour per mid-tone, e.g. `--pen '#3f9aa5,#7c3aed'`. One value applies to every tone |
+| `--pen` | the tone's colour | pen colour per mid-tone (by default each tone's own colour in the image), e.g. `--pen '#3f9aa5,#7c3aed'`. One value applies to every tone |
 | `--dither-merge` | `2` | how strongly checkerboard dithering is merged into flat areas: `0` off, `1` gentle, `2` normal, `3` strong |
 | `--accent` | off | turn on the accent layer for these mid-tones, e.g. `--accent 1` |
 | `--accent-hatch` | `2` | accent hatch spacing per accent tone, in pixels. One value applies to all |

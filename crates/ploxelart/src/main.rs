@@ -43,7 +43,7 @@ struct Args {
     /// Mid-tones to crosshatch (also hatched at the perpendicular angle), e.g. 1
     #[arg(long, value_delimiter = ',', help_heading = "Shading")]
     cross: Vec<usize>,
-    /// Pen colour per mid-tone, e.g. #3f9aa5,#8b5cf6 [default: #3f9aa5]
+    /// Pen colour per mid-tone, e.g. #3f9aa5,#8b5cf6 [default: each tone's colour in the image]
     #[arg(long, value_delimiter = ',', help_heading = "Shading")]
     pen: Vec<String>,
     /// Dither merging: 0 = off, 1 = gentle, 2 = normal, 3 = strong
