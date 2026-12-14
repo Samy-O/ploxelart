@@ -82,8 +82,13 @@ struct ToneInfo {
 #[serde(rename_all = "camelCase")]
 pub struct Converted {
     svg: String,
+    /// Size in art pixels (after undoing an upscale).
     width: usize,
     height: usize,
+    /// Size of the image file, and image pixels per art pixel.
+    image_width: u32,
+    image_height: u32,
+    scale: u32,
     /// Number of tones, including ink and paper.
     tones: usize,
     /// Ink colour, mid-tones, paper colour, as #rrggbb.
@@ -188,6 +193,9 @@ pub fn convert_bytes(bytes: &[u8], options: UiOptions) -> Result<Converted, Stri
         })
         .collect();
     Ok(Converted {
+        image_width: img.width(),
+        image_height: img.height(),
+        scale: img.width() / out.width.max(1) as u32,
         width_mm: out.width as f64 * p,
         height_mm: out.height as f64 * p,
         palette: out.palette.iter().map(|&c| hex(c)).collect(),
@@ -250,6 +258,8 @@ mod tests {
         let out = convert_bytes(bytes, defaults()).unwrap();
         assert_eq!(out.svg, include_str!("../../../examples/sample_town.svg"));
         assert_eq!(out.mid_tones.len(), 2);
+        // the sample is saved at 2x
+        assert_eq!((out.image_width, out.scale, out.width), (320, 2, 160));
     }
 
     #[test]

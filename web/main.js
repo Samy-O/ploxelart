@@ -280,6 +280,7 @@ function showResult(r) {
   renderPlot(r.svg);
   $("stage").style.setProperty("--art-ratio", `${r.width} / ${r.height}`);
   $("stat-size").textContent = `${r.widthMm.toFixed(0)} × ${r.heightMm.toFixed(0)} mm`;
+  $("stat-image").textContent = `${r.imageWidth} × ${r.imageHeight} px` + (r.scale > 1 ? ` · ${r.scale}× upscale` : "");
   $("stat-art").textContent = `${r.width} × ${r.height} px · ${r.tones} tones`;
   const total = r.layers.reduce((n, l) => n + l.strokes, 0);
   const layers = r.layers.map(layerRow);
