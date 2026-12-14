@@ -78,6 +78,11 @@ _####___
 _####___
 """
 
+GRASS = """
+.__.__.
+_.._.._
+"""
+
 SIGN = """
 ################
 #              #
@@ -145,6 +150,22 @@ def main():
     dither(88, 90, 142, 122)
     for i, x in enumerate(range(90, 140, 12)):
         put(FLOWER, x, 94 + (i % 2) * 12)
+
+    # a few grass tufts on the open ground, only where it is still bare
+    tuft = sprite(GRASS)
+    th, tw = len(tuft), len(tuft[0])
+
+    def bare(x0, y0):  # the tuft and a 1-pixel margin are all white
+        return all(
+            g[y][x] == 3
+            for y in range(y0 - 1, y0 + th + 1)
+            for x in range(x0 - 1, x0 + tw + 1)
+        )
+
+    for row, y in enumerate(range(19, H - 20, 10)):
+        for x in range(19 + (row % 2) * 9, W - 20 - tw, 18):
+            if (x * 7 + y * 3) % 5 < 3 and bare(x, y):
+                put(GRASS, x, y)
 
     img = Image.new("RGB", (W, H))
     img.putdata([PALETTE[v] for row in g for v in row])
