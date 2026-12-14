@@ -1,14 +1,15 @@
 """Draw the original 4-tone sample town used in the README (examples/sample_town.png).
 
-Every sprite here is original art, drawn as text: '#' black, 'o' dark,
-'.' light, ' ' white, '_' transparent.
+Every sprite here is original art, drawn as text: '#' black, 'o' blue,
+'.' lavender, ' ' white, '_' transparent.
 """
 from pathlib import Path
 
 from PIL import Image
 
 W, H = 160, 144  # one Game Boy screen
-PALETTE = [(15, 56, 15), (48, 98, 48), (139, 172, 15), (224, 248, 208)]  # dark -> light
+# black ink, blue (#75c0c9), lavender (#c0aec7), white paper: dark -> light
+PALETTE = [(0, 0, 0), (117, 192, 201), (192, 174, 199), (248, 248, 248)]
 CHARS = {"#": 0, "o": 1, ".": 2, " ": 3}
 
 TREE = """
@@ -136,13 +137,21 @@ def main():
     put(SIGN, 60, 48)
     put(HOUSE, 100, 22)
 
-    # pond with rippled water and a stone rim
-    px0, py0, px1, py1 = 24, 84, 72, 124
-    for y in range(py0, py1):
-        for x in range(px0, px1):
-            edge = x in (px0, px1 - 1) or y in (py0, py1 - 1)
-            ripple = (x * 2 + (y % 6 < 3) * 3 + y // 6 * 2) % 8 < 2
-            g[y][x] = 0 if edge else 3 if ripple else 1
+    # a lake: blue water with white wave marks and a black shoreline
+    cx, cy, rx, ry = 48.5, 104.5, 27, 20
+
+    def water(x, y):
+        return ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1
+
+    for y in range(H):
+        for x in range(W):
+            if not water(x, y):
+                continue
+            around = ((1, 0), (-1, 0), (0, 1), (0, -1))
+            shore = not all(water(x + dx, y + dy) for dx, dy in around)
+            deep = ((x - cx) / (rx - 4)) ** 2 + ((y - cy) / (ry - 4)) ** 2 <= 1
+            wave = deep and y % 5 == 0 and (x + (y // 5) * 4) % 9 < 3
+            g[y][x] = 0 if shore else 3 if wave else 1
 
     # fenced garden of flowers
     for x in range(88, 140, 8):

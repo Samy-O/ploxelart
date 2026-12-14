@@ -16,7 +16,7 @@ Tracing pixel art the usual way, with outline or centreline tracing, or a hatch 
 - **Cleanup:** tiny isolated specks can be absorbed into their surroundings, and very short hatch strokes dropped.
 - **Paper:** the lightest colour is not drawn.
 
-The sample above plots as about 1,100 strokes, 4.6 m of line, at 96 × 86 mm.
+The sample above plots as about 1,000 strokes, 4.7 m of line, at 96 × 86 mm.
 
 PloxelArt comes as a web app and as a command-line tool.
 
