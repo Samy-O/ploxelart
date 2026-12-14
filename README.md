@@ -9,9 +9,11 @@ Turn pixel-art bitmaps into clean SVGs for pen plotters, with the landscapes and
 Tracing pixel art the usual way, with outline or centreline tracing, or a hatch for every pixel, gives either blobby shapes or tens of thousands of tiny strokes. GB Cities instead draws the art the way a pen would:
 
 - **Ink layer:** the darkest colour, usually the outlines, becomes single centre-line strokes. A 1-pixel outline is one line, not a row of boxes.
-- **Shade layer:** each mid-tone gets 45° hatching clipped to its pixels, denser for darker tones.
+- **Shade layer:** each mid-tone gets hatching clipped to its pixels, denser for darker tones. Each tone has its own angle (0°, 45°, 90° or 135°, which follow the pixel grid) and can be crosshatched.
 - **Dither merging:** checkerboard dithering between the lightest mid-tone and the paper is merged into a flat area first, so it plots as even hatching instead of thousands of dots.
 - **Fewer pen lifts:** strokes are ordered nearest-first, and neighbouring hatch lines are joined without lifting the pen when the join stays inside the same tone.
+- **Accent layer (optional):** an extra hatching pass over chosen tones, in a layer of its own. Plot it with the same pen to darken dense areas, or with a second colour.
+- **Cleanup:** tiny isolated specks can be absorbed into their surroundings, and very short hatch strokes dropped.
 - **Paper:** the lightest colour is not drawn.
 
 The sample above plots as about 1,100 strokes, 4.5 m of line, at 96 × 86 mm.
@@ -43,12 +45,22 @@ cargo run --release -p gb-cities -- examples/sample_town.png
 |---|---|---|
 | `output` | input name + `.svg` | SVG file to write |
 | `--pixel-mm` | `0.6` | size of one art pixel on paper. A 160×144 screen at 0.6 mm is 96 × 86 mm |
-| `--hatch` | `2,4` for 4 tones | hatch spacing per mid-tone, darkest first, in diagonals (1 = densest). `0` leaves a tone blank, e.g. `--hatch 2,0` |
+| `--hatch` | `2,4` for 4 tones | hatch spacing per mid-tone, darkest first, in pixels (1 = densest). `0` leaves a tone blank, e.g. `--hatch 2,0`. One value applies to every tone |
+| `--angle` | `135` | hatch angle per mid-tone, in degrees: `0`, `45`, `90` or `135`, e.g. `--angle 135,45`. One value applies to every tone |
+| `--cross` | none | mid-tones to crosshatch, numbered from 1 (darkest), e.g. `--cross 1` |
+| `--dither-merge` | `2` | how strongly checkerboard dithering is merged into flat areas: `0` off, `1` gentle, `2` normal, `3` strong |
+| `--accent` | off | turn on the accent layer for these mid-tones, e.g. `--accent 1` |
+| `--accent-hatch` | `2` | accent hatch spacing, in pixels |
+| `--accent-angle` | across | accent angle in degrees. By default it crosses each tone's own angle |
+| `--lone-pixels` | `dash` | isolated ink pixels and corner-touching pixels: `dash` (short stroke), `diagonal` (join corner-touching pixels with diagonal lines) or `drop` |
+| `--min-speck` | `0` | areas smaller than this many pixels take the colour around them. `0` keeps everything |
+| `--min-stroke-mm` | `0` | drop hatch strokes shorter than this. Ink is never dropped |
+| `--join` | `1` | how far the pen may travel down between strokes, as a multiple of the hatch spacing. `0` lifts the pen between every stroke |
+| `--no-ink`, `--no-shade` | | leave out a layer |
 | `--scale` | auto | image pixels per art pixel. Upscaled screenshots (2×, 3×, …) are detected and reduced to 1:1 |
-| `--keep-dither` | off | hatch dithered pixels as they are instead of merging them |
 | `--stroke-mm` | `0.4` | pen width written into the SVG (display only) |
 
-The SVG is in millimetres, with two Inkscape layers in plotting order: `shade` first, then `ink` on top. Plot them with one pen, or swap pens between layers.
+The SVG is in millimetres, with Inkscape layers in plotting order: `shade`, then `accent` if turned on, then `ink` on top. Plot them with one pen, or swap pens between layers.
 
 ## Input tips
 

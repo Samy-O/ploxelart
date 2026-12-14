@@ -1,14 +1,17 @@
 //! GB Cities: turn pixel-art bitmaps into clean pen-plotter SVGs.
 //!
 //! Made for few-colour retro game art (Game Boy style: 4 shades), but works on
-//! any bitmap with a small palette. The drawing has two layers:
+//! any bitmap with a small palette. The drawing has up to three layers, in
+//! plotting order:
 //!
+//! * `shade`: hatching clipped to each mid-tone colour, denser for darker
+//!   tones, at a chosen angle per tone, optionally crosshatched. Checkerboard
+//!   dithering between the lightest mid-tone and the paper colour is merged
+//!   into a flat area first, so it plots as even hatching instead of dots.
+//! * `accent` (optional): an extra hatching pass over chosen tones, in its own
+//!   layer so it can be plotted with a second pen (darker or another colour).
 //! * `ink`: pixels of the darkest colour, drawn as single centre-line strokes
-//!   (pixel art's own outlines become clean lines, not boxes);
-//! * `shade`: 45 degree hatching clipped to each mid-tone colour, denser for
-//!   darker tones. Checkerboard dithering between the lightest mid-tone and the
-//!   paper colour is merged into a flat area first, so it plots as even
-//!   hatching instead of thousands of dots.
+//!   (pixel art's own outlines become clean lines, not boxes).
 //!
 //! The lightest colour is the paper and is not drawn.
 
@@ -24,20 +27,120 @@ pub type Pt = (f64, f64);
 pub type Seg = (Pt, Pt);
 pub type Polyline = Vec<Pt>;
 
-/// Conversion settings.
+/// Hatch direction. Only pixel-aligned directions, so lines follow the art's grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Angle {
+    /// 0°: ―
+    Horizontal,
+    /// 45°: ╱
+    Up,
+    /// 90°: |
+    Vertical,
+    /// 135°: ╲ (the default)
+    Down,
+}
+
+impl Angle {
+    /// 0, 45, 90 or 135 (any multiple of 180 added or removed).
+    pub fn from_degrees(deg: i32) -> Option<Angle> {
+        match deg.rem_euclid(180) {
+            0 => Some(Angle::Horizontal),
+            45 => Some(Angle::Up),
+            90 => Some(Angle::Vertical),
+            135 => Some(Angle::Down),
+            _ => None,
+        }
+    }
+
+    pub fn degrees(self) -> i32 {
+        match self {
+            Angle::Horizontal => 0,
+            Angle::Up => 45,
+            Angle::Vertical => 90,
+            Angle::Down => 135,
+        }
+    }
+
+    pub fn perpendicular(self) -> Angle {
+        match self {
+            Angle::Horizontal => Angle::Vertical,
+            Angle::Vertical => Angle::Horizontal,
+            Angle::Up => Angle::Down,
+            Angle::Down => Angle::Up,
+        }
+    }
+}
+
+/// What to do with ink pixels that are not part of a horizontal or vertical run
+/// (single dots and diagonal steps).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LonePixels {
+    /// A short dash through each one (the default).
+    Dash,
+    /// Join diagonal steps with diagonal lines; dash the truly isolated ones.
+    Diagonal,
+    /// Leave them out.
+    Drop,
+}
+
+/// The optional third layer: an extra hatching pass over chosen tones.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Accent {
+    /// Mid-tones to cover, numbered from 1 = darkest mid-tone.
+    pub tones: Vec<usize>,
+    /// Hatch spacing (every Nth line).
+    pub spacing: u32,
+    /// Direction; `None` crosses each tone's own shading angle.
+    pub angle: Option<Angle>,
+}
+
+impl Default for Accent {
+    fn default() -> Self {
+        Accent {
+            tones: vec![1],
+            spacing: 2,
+            angle: None,
+        }
+    }
+}
+
+/// Conversion settings. The defaults reproduce the original GB Cities look.
 #[derive(Clone, Debug)]
 pub struct Options {
     /// Size of one art pixel on paper, in millimetres.
     pub pixel_mm: f64,
     /// Pen width written into the SVG (display only).
     pub stroke_mm: f64,
-    /// Hatch spacing per mid-tone, darkest first; 0 leaves a tone blank.
-    /// `None` picks 2 for the darkest mid-tone up to 4 for the lightest.
-    pub hatch: Option<Vec<u32>>,
     /// Image pixels per art pixel; 0 = detect.
     pub scale: u32,
-    /// Hatch dithered pixels as they are instead of merging them.
-    pub keep_dither: bool,
+    /// Hatch spacing per mid-tone, darkest first (every Nth line; 0 leaves the
+    /// tone blank). One value applies to all tones. `None`: 2 for the darkest
+    /// mid-tone up to 4 for the lightest.
+    pub hatch: Option<Vec<u32>>,
+    /// Hatch angle per mid-tone, darkest first. One value applies to all tones.
+    /// `None`: all 135° (╲).
+    pub angles: Option<Vec<Angle>>,
+    /// Mid-tones (from 1 = darkest) that also get hatching at the perpendicular angle.
+    pub cross: Vec<usize>,
+    /// Dither merging: 0 = off, 1 = gentle, 2 = normal, 3 = strong.
+    pub dither_merge: u8,
+    /// Areas of one tone smaller than this many pixels take the colour around
+    /// them. 0 or 1 = keep everything.
+    pub min_speck: usize,
+    /// Ink pixels outside horizontal and vertical runs.
+    pub lone_pixels: LonePixels,
+    /// Hatching strokes shorter than this (mm, after joining) are left out.
+    /// Ink is kept whole; use `lone_pixels` to thin it.
+    pub min_stroke_mm: f64,
+    /// Scale for how far apart lines may be and still be joined without
+    /// lifting the pen; 0 = always lift.
+    pub join: f64,
+    /// Draw the ink layer.
+    pub ink: bool,
+    /// Draw the shade layer.
+    pub shade: bool,
+    /// Draw the accent layer.
+    pub accent: Option<Accent>,
 }
 
 impl Default for Options {
@@ -45,11 +148,30 @@ impl Default for Options {
         Options {
             pixel_mm: 0.6,
             stroke_mm: 0.4,
-            hatch: None,
             scale: 0,
-            keep_dither: false,
+            hatch: None,
+            angles: None,
+            cross: Vec::new(),
+            dither_merge: 2,
+            min_speck: 0,
+            lone_pixels: LonePixels::Dash,
+            min_stroke_mm: 0.0,
+            join: 1.0,
+            ink: true,
+            shade: true,
+            accent: None,
         }
     }
+}
+
+/// Resolved shading for one mid-tone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToneStyle {
+    /// Tone level in the grid (1 = darkest mid-tone).
+    pub level: usize,
+    pub spacing: u32,
+    pub angle: Angle,
+    pub cross: bool,
 }
 
 /// One plotter layer: its name and its strokes, in plotting order.
@@ -67,27 +189,65 @@ pub struct Conversion {
     pub height: usize,
     /// Number of tones found (including ink and paper).
     pub tones: usize,
-    /// Hatch spacing used per mid-tone, darkest first.
-    pub hatch: Vec<u32>,
+    /// Most common colour of each tone, darkest first.
+    pub palette: Vec<[u8; 3]>,
+    /// Shading used per mid-tone, darkest first.
+    pub styles: Vec<ToneStyle>,
     pub layers: Vec<Layer>,
     pub svg: String,
 }
 
 /// Convert a bitmap into a plotter drawing.
 pub fn convert(img: &DynamicImage, opts: &Options) -> Result<Conversion, String> {
-    let (grid, tones) = tone_grid(img, opts.scale, 8, 4);
-    let spacings = hatch_spacings(tones, opts.hatch.as_deref())?;
-    let layers = plot_layers(&grid, tones, &spacings, !opts.keep_dither);
+    let (mut grid, tones, palette) = tone_grid(img, opts.scale, 8, 4);
+    let styles = tone_styles(tones, opts)?;
+    if let Some(accent) = &opts.accent {
+        let mids = tones.saturating_sub(2);
+        if let Some(&t) = accent.tones.iter().find(|&&t| t == 0 || t > mids) {
+            return Err(format!(
+                "accent tone {t} does not exist: this image has {mids} mid-tone(s)"
+            ));
+        }
+    }
+
+    let paper = tones - 1;
+    if let Some((win, frac)) = dither_strength(opts.dither_merge) {
+        if tones >= 3 {
+            grid = undither(&grid, paper - 1, paper, win, frac);
+        }
+    }
+    if opts.min_speck > 1 {
+        remove_specks(&mut grid, opts.min_speck);
+    }
+
+    let mut layers = plot_layers(&grid, &styles, opts);
+    if opts.min_stroke_mm > 0.0 {
+        let min_px = opts.min_stroke_mm / opts.pixel_mm;
+        for layer in layers.iter_mut().filter(|l| l.name != "ink") {
+            layer.polylines.retain(|pl| polyline_length(pl) >= min_px);
+        }
+    }
     let (height, width) = (grid.len(), grid.first().map_or(0, |r| r.len()));
     let svg = render_svg(&layers, width, height, opts.pixel_mm, opts.stroke_mm);
     Ok(Conversion {
         width,
         height,
         tones,
-        hatch: spacings.iter().map(|&(_, v)| v).collect(),
+        palette,
+        styles,
         layers,
         svg,
     })
+}
+
+/// (window radius, minimum share) for a dither merge strength; None = off.
+fn dither_strength(level: u8) -> Option<(usize, f64)> {
+    match level {
+        0 => None,
+        1 => Some((1, 0.35)),
+        2 => Some((2, 0.3)),
+        _ => Some((3, 0.2)),
+    }
 }
 
 // ------------------------------------------------------------------------- //
@@ -146,15 +306,16 @@ pub fn detect_scale(img: &RgbImage) -> u32 {
     g.max(1)
 }
 
-/// Return (grid, tones). Images with 2..=max_colours distinct colours (after
-/// merging near-identical ones) keep them, ranked by brightness; others are
-/// quantized into `levels` brightness bands.
+/// Return (grid, tones, palette). Images with 2..=max_colours distinct colours
+/// (after merging near-identical ones) keep them, ranked by brightness; others
+/// are quantized into `levels` brightness bands. The palette holds the most
+/// common colour of each tone.
 pub fn tone_grid(
     img: &DynamicImage,
     scale: u32,
     max_colours: usize,
     levels: usize,
-) -> (Grid, usize) {
+) -> (Grid, usize, Vec<[u8; 3]>) {
     let mut rgb = flatten(img);
     let s = if scale == 0 {
         detect_scale(&rgb)
@@ -168,9 +329,13 @@ pub fn tone_grid(
         rgb = small;
     }
 
-    let mut colours: Vec<[u8; 3]> = rgb
-        .pixels()
-        .map(|p| p.0)
+    let mut counts: HashMap<[u8; 3], usize> = HashMap::new();
+    for p in rgb.pixels() {
+        *counts.entry(p.0).or_default() += 1;
+    }
+    let mut colours: Vec<[u8; 3]> = counts
+        .keys()
+        .copied()
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
@@ -209,6 +374,15 @@ pub fn tone_grid(
             );
         }
     }
+
+    let mut palette = vec![([255u8; 3], 0usize); tones];
+    for c in &colours {
+        let (best, n) = &mut palette[level[c]];
+        if counts[c] > *n {
+            *best = *c;
+            *n = counts[c];
+        }
+    }
     let grid = (0..rgb.height())
         .map(|y| {
             (0..rgb.width())
@@ -216,7 +390,7 @@ pub fn tone_grid(
                 .collect()
         })
         .collect();
-    (grid, tones)
+    (grid, tones, palette.into_iter().map(|(c, _)| c).collect())
 }
 
 /// Pixels inside a checkerboard of `tone` and `paper` become `tone`.
@@ -249,6 +423,59 @@ pub fn undither(grid: &Grid, tone: usize, paper: usize, win: usize, min_frac: f6
     out
 }
 
+/// Areas of one tone (4-connected) smaller than `min_px` take the most common
+/// tone bordering them.
+pub fn remove_specks(grid: &mut Grid, min_px: usize) {
+    let h = grid.len();
+    let w = grid.first().map_or(0, |r| r.len());
+    let mut seen = vec![vec![false; w]; h];
+    for y0 in 0..h {
+        for x0 in 0..w {
+            if seen[y0][x0] {
+                continue;
+            }
+            let tone = grid[y0][x0];
+            let mut comp = vec![(x0, y0)];
+            let mut border: HashMap<usize, usize> = HashMap::new();
+            seen[y0][x0] = true;
+            let mut i = 0;
+            while i < comp.len() {
+                let (x, y) = comp[i];
+                i += 1;
+                let around = [
+                    (x.wrapping_sub(1), y),
+                    (x + 1, y),
+                    (x, y.wrapping_sub(1)),
+                    (x, y + 1),
+                ];
+                for (nx, ny) in around {
+                    if nx >= w || ny >= h {
+                        continue;
+                    }
+                    if grid[ny][nx] == tone {
+                        if !seen[ny][nx] {
+                            seen[ny][nx] = true;
+                            comp.push((nx, ny));
+                        }
+                    } else {
+                        *border.entry(grid[ny][nx]).or_default() += 1;
+                    }
+                }
+            }
+            if comp.len() < min_px {
+                if let Some((&into, _)) = border
+                    .iter()
+                    .max_by_key(|&(&t, &n)| (n, std::cmp::Reverse(t)))
+                {
+                    for &(x, y) in &comp {
+                        grid[y][x] = into;
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------------- //
 // Strokes
 // ------------------------------------------------------------------------- //
@@ -271,11 +498,19 @@ pub fn runs(cells: &[bool]) -> Vec<(usize, usize)> {
     out
 }
 
+fn is_set(mask: &Mask, x: i64, y: i64) -> bool {
+    y >= 0
+        && x >= 0
+        && (y as usize) < mask.len()
+        && (x as usize) < mask[y as usize].len()
+        && mask[y as usize][x as usize]
+}
+
 /// Centre-line strokes through mask pixels.
 ///
-/// Horizontal and vertical runs of 2+ pixels become one stroke each; pixels
-/// covered by neither (diagonal steps, single dots) get a short dash.
-pub fn ink_strokes(mask: &Mask) -> Vec<Seg> {
+/// Horizontal and vertical runs of 2+ pixels become one stroke each. Pixels
+/// covered by neither (diagonal steps, single dots) are handled per `lone`.
+pub fn ink_strokes(mask: &Mask, lone: LonePixels) -> Vec<Seg> {
     let h = mask.len();
     let w = mask.first().map_or(0, |r| r.len());
     let mut covered = vec![vec![false; w]; h];
@@ -299,44 +534,103 @@ pub fn ink_strokes(mask: &Mask) -> Vec<Seg> {
             }
         }
     }
-    for y in 0..h {
-        for x in 0..w {
-            if mask[y][x] && !covered[y][x] {
-                let (xf, yc) = (x as f64, y as f64 + 0.5);
-                segs.push(((xf + 0.2, yc), (xf + 0.8, yc)));
+    if lone == LonePixels::Diagonal {
+        // Link diagonal neighbours that touch only by a corner.
+        for y in 0..h.saturating_sub(1) {
+            for x in 0..w {
+                if !mask[y][x] {
+                    continue;
+                }
+                let (xi, yi) = (x as i64, y as i64);
+                for dx in [-1i64, 1] {
+                    if is_set(mask, xi + dx, yi + 1)
+                        && !is_set(mask, xi + dx, yi)
+                        && !is_set(mask, xi, yi + 1)
+                    {
+                        let (cx, cy) = (x as f64 + 0.5, y as f64 + 0.5);
+                        segs.push(((cx, cy), (cx + dx as f64, cy + 1.0)));
+                        covered[y][x] = true;
+                        covered[y + 1][(xi + dx) as usize] = true;
+                    }
+                }
+            }
+        }
+    }
+    if lone != LonePixels::Drop {
+        for y in 0..h {
+            for x in 0..w {
+                if mask[y][x] && !covered[y][x] {
+                    let (xf, yc) = (x as f64, y as f64 + 0.5);
+                    segs.push(((xf + 0.2, yc), (xf + 0.8, yc)));
+                }
             }
         }
     }
     segs
 }
 
-/// Segments along lines x - y = c (every `every`th diagonal), clipped to mask.
+/// Hatch segments in one direction (every `every`th line of the pixel grid),
+/// clipped to mask pixels.
 ///
-/// A diagonal crosses each pixel corner to corner, so a run of mask pixels
-/// along it becomes one straight segment.
-pub fn diagonal_hatch(mask: &Mask, every: u32) -> Vec<Seg> {
+/// Horizontal and vertical lines run through pixel centres; diagonal lines
+/// cross each pixel corner to corner. A run of mask pixels along a line
+/// becomes one straight segment.
+pub fn hatch(mask: &Mask, every: u32, angle: Angle) -> Vec<Seg> {
     let h = mask.len() as i64;
     let w = mask.first().map_or(0, |r| r.len()) as i64;
+    let every = every.max(1) as i64;
     let mut segs = Vec::new();
-    for c in -(h - 1)..w {
-        if c.rem_euclid(every as i64) != 0 {
-            continue;
-        }
-        let (x0, x1) = (c.max(0), w.min(h + c));
-        let mut start: Option<i64> = None;
-        for x in x0..=x1 {
-            let on = x < x1 && mask[(x - c) as usize][x as usize];
-            match (on, start) {
-                (true, None) => start = Some(x),
-                (false, Some(s)) => {
-                    segs.push(((s as f64, (s - c) as f64), (x as f64, (x - c) as f64)));
-                    start = None;
+    match angle {
+        Angle::Horizontal => {
+            for y in (0..h).filter(|y| y % every == 0) {
+                for (a, b) in runs(&mask[y as usize]) {
+                    let yc = y as f64 + 0.5;
+                    segs.push(((a as f64, yc), (b as f64, yc)));
                 }
-                _ => {}
+            }
+        }
+        Angle::Vertical => {
+            for x in (0..w).filter(|x| x % every == 0) {
+                let col: Vec<bool> = (0..h).map(|y| mask[y as usize][x as usize]).collect();
+                for (a, b) in runs(&col) {
+                    let xc = x as f64 + 0.5;
+                    segs.push(((xc, a as f64), (xc, b as f64)));
+                }
+            }
+        }
+        Angle::Down => {
+            // lines x - y = c; pixel (x, x - c) is crossed from (x, x-c) to (x+1, x-c+1)
+            for c in (-(h - 1)..w).filter(|c| c.rem_euclid(every) == 0) {
+                let (x0, x1) = (c.max(0), w.min(h + c));
+                let cells: Vec<bool> = (x0..x1)
+                    .map(|x| mask[(x - c) as usize][x as usize])
+                    .collect();
+                for (a, b) in runs(&cells) {
+                    let (s, e) = (x0 + a as i64, x0 + b as i64);
+                    segs.push(((s as f64, (s - c) as f64), (e as f64, (e - c) as f64)));
+                }
+            }
+        }
+        Angle::Up => {
+            // lines x + y = c; pixel (x, c-1-x) is crossed from (x, c-x) to (x+1, c-1-x)
+            for c in (1..w + h).filter(|c| c.rem_euclid(every) == 0) {
+                let (x0, x1) = ((c - h).max(0), w.min(c));
+                let cells: Vec<bool> = (x0..x1)
+                    .map(|x| mask[(c - 1 - x) as usize][x as usize])
+                    .collect();
+                for (a, b) in runs(&cells) {
+                    let (s, e) = (x0 + a as i64, x0 + b as i64);
+                    segs.push(((s as f64, (c - s) as f64), (e as f64, (c - e) as f64)));
+                }
             }
         }
     }
     segs
+}
+
+/// The original 45° hatching (lines x - y = c); kept for compatibility.
+pub fn diagonal_hatch(mask: &Mask, every: u32) -> Vec<Seg> {
+    hatch(mask, every, Angle::Down)
 }
 
 fn dist(p: Pt, q: Pt) -> f64 {
@@ -393,7 +687,7 @@ pub fn order_and_chain(segs: &[Seg], mask: &Mask, join_tol: f64) -> Vec<Polyline
                     for &i in set {
                         for rev in [false, true] {
                             let d = dist(pt, if rev { segs[i].1 } else { segs[i].0 });
-                            if best.map_or(true, |b| d < b.0) {
+                            if best.is_none_or(|b| d < b.0) {
                                 best = Some((d, i, rev));
                             }
                         }
@@ -430,13 +724,17 @@ pub fn order_and_chain(segs: &[Seg], mask: &Mask, join_tol: f64) -> Vec<Polyline
     polylines
 }
 
+fn polyline_length(pl: &Polyline) -> f64 {
+    pl.windows(2).map(|w| dist(w[0], w[1])).sum()
+}
+
 /// (drawn length, pen-up travel) in art pixels.
 pub fn lengths(polylines: &[Polyline]) -> (f64, f64) {
     let (mut draw, mut up) = (0.0, 0.0);
     let mut pos = (0.0, 0.0);
     for pl in polylines {
         up += dist(pos, pl[0]);
-        draw += pl.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>();
+        draw += polyline_length(pl);
         pos = *pl.last().unwrap();
     }
     (draw, up)
@@ -446,79 +744,114 @@ pub fn lengths(polylines: &[Polyline]) -> (f64, f64) {
 // Drawing
 // ------------------------------------------------------------------------- //
 
-/// (mid-tone level, hatch spacing) for levels 1 ..= tones-2; spacing 0 = not drawn.
-pub fn hatch_spacings(tones: usize, spec: Option<&[u32]>) -> Result<Vec<(usize, u32)>, String> {
+/// One value for every tone, or one value per tone.
+fn per_tone<T: Clone>(name: &str, values: &[T], mids: usize) -> Result<Vec<T>, String> {
+    match values.len() {
+        1 => Ok(vec![values[0].clone(); mids]),
+        n if n == mids => Ok(values.to_vec()),
+        n => Err(format!(
+            "{name} needs 1 or {mids} value(s) for this image, got {n}"
+        )),
+    }
+}
+
+/// Resolve the shading of each mid-tone from the options.
+pub fn tone_styles(tones: usize, opts: &Options) -> Result<Vec<ToneStyle>, String> {
     let mids = tones.saturating_sub(2);
-    let vals: Vec<u32> = match spec {
-        Some(v) if !v.is_empty() => {
-            if v.len() != mids {
-                return Err(format!(
-                    "hatch needs {mids} value(s) for this image, got {}",
-                    v.len()
-                ));
-            }
-            v.to_vec()
-        }
+    if mids == 0 {
+        return Ok(Vec::new());
+    }
+    let spacing = match opts.hatch.as_deref() {
+        Some(v) if !v.is_empty() => per_tone("hatch", v, mids)?,
         // 2 for the darkest mid-tone up to 4 for the lightest
         _ => (0..mids)
             .map(|i| (2.0 + 2.0 * i as f64 / (mids.max(2) - 1) as f64).round_ties_even() as u32)
             .collect(),
     };
-    Ok((1..).zip(vals).collect())
-}
-
-/// Layers in plotting order: shade first, ink last (on top).
-pub fn plot_layers(
-    grid: &Grid,
-    tones: usize,
-    spacings: &[(usize, u32)],
-    merge_dither: bool,
-) -> Vec<Layer> {
-    let paper = tones - 1;
-    let mut shade = Vec::new();
-    for &(lvl, every) in spacings {
-        if every == 0 {
-            continue;
-        }
-        let merged;
-        let g = if merge_dither && lvl + 1 == paper {
-            merged = undither(grid, lvl, paper, 2, 0.3);
-            &merged
-        } else {
-            grid
-        };
-        let mask: Mask = g
-            .iter()
-            .map(|row| row.iter().map(|&v| v == lvl).collect())
-            .collect();
-        shade.extend(order_and_chain(
-            &diagonal_hatch(&mask, every),
-            &mask,
-            every as f64 * 1.05,
+    let angles = match opts.angles.as_deref() {
+        Some(v) if !v.is_empty() => per_tone("angle", v, mids)?,
+        _ => vec![Angle::Down; mids],
+    };
+    if let Some(&t) = opts.cross.iter().find(|&&t| t == 0 || t > mids) {
+        return Err(format!(
+            "crosshatch tone {t} does not exist: this image has {mids} mid-tone(s)"
         ));
     }
-    let ink_mask: Mask = grid
-        .iter()
-        .map(|row| row.iter().map(|&v| v == 0).collect())
-        .collect();
-    let ink = order_and_chain(&ink_strokes(&ink_mask), &ink_mask, 1.5);
-    vec![
-        Layer {
+    Ok((0..mids)
+        .map(|i| ToneStyle {
+            level: i + 1,
+            spacing: spacing[i],
+            angle: angles[i],
+            cross: opts.cross.contains(&(i + 1)),
+        })
+        .collect())
+}
+
+fn tone_mask(grid: &Grid, level: usize) -> Mask {
+    grid.iter()
+        .map(|row| row.iter().map(|&v| v == level).collect())
+        .collect()
+}
+
+/// Layers in plotting order: shade, accent, ink (on top). Disabled layers are left out.
+pub fn plot_layers(grid: &Grid, styles: &[ToneStyle], opts: &Options) -> Vec<Layer> {
+    let mut layers = Vec::new();
+    if opts.shade {
+        let mut shade = Vec::new();
+        for st in styles.iter().filter(|st| st.spacing > 0) {
+            let mask = tone_mask(grid, st.level);
+            let mut segs = hatch(&mask, st.spacing, st.angle);
+            if st.cross {
+                segs.extend(hatch(&mask, st.spacing, st.angle.perpendicular()));
+            }
+            shade.extend(order_and_chain(
+                &segs,
+                &mask,
+                st.spacing as f64 * 1.05 * opts.join,
+            ));
+        }
+        layers.push(Layer {
             name: "shade",
             polylines: shade,
-        },
-        Layer {
+        });
+    }
+    if let Some(accent) = &opts.accent {
+        let mut lines = Vec::new();
+        for st in styles.iter().filter(|st| accent.tones.contains(&st.level)) {
+            let mask = tone_mask(grid, st.level);
+            let angle = accent.angle.unwrap_or(st.angle.perpendicular());
+            let segs = hatch(&mask, accent.spacing, angle);
+            lines.extend(order_and_chain(
+                &segs,
+                &mask,
+                accent.spacing as f64 * 1.05 * opts.join,
+            ));
+        }
+        layers.push(Layer {
+            name: "accent",
+            polylines: lines,
+        });
+    }
+    if opts.ink {
+        let mask = tone_mask(grid, 0);
+        let ink = order_and_chain(
+            &ink_strokes(&mask, opts.lone_pixels),
+            &mask,
+            1.5 * opts.join,
+        );
+        layers.push(Layer {
             name: "ink",
             polylines: ink,
-        },
-    ]
+        });
+    }
+    layers
 }
 
 pub fn layer_colour(name: &str) -> &'static str {
-    if name == "shade" {
-        "#3f9aa5"
-    } else {
-        "#000000"
+    match name {
+        "shade" => "#3f9aa5",
+        "accent" => "#c2410c",
+        _ => "#000000",
     }
 }
 
@@ -542,7 +875,10 @@ pub fn render_svg(layers: &[Layer], w: usize, h: usize, pixel_mm: f64, stroke_mm
         s,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" \
          width=\"{:.2}mm\" height=\"{:.2}mm\" viewBox=\"0 0 {:.3} {:.3}\">",
-        wf * p, hf * p, wf * p, hf * p
+        wf * p,
+        hf * p,
+        wf * p,
+        hf * p
     );
     for layer in layers {
         let _ = writeln!(
@@ -579,6 +915,20 @@ mod tests {
             .collect()
     }
 
+    fn mask_from(rows: &[&str]) -> Mask {
+        rows.iter()
+            .map(|r| r.bytes().map(|b| b == b'#').collect())
+            .collect()
+    }
+
+    fn sample() -> DynamicImage {
+        image::open(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/sample_town.png"
+        ))
+        .unwrap()
+    }
+
     #[test]
     fn runs_finds_true_spans() {
         assert_eq!(runs(&[true, true, false, true]), vec![(0, 2), (3, 4)]);
@@ -588,13 +938,21 @@ mod tests {
     #[test]
     fn one_pixel_outline_is_one_stroke_per_side() {
         let g = grid_from(&["00000", "03330", "00000"]);
-        let mask: Mask = g
-            .iter()
-            .map(|r| r.iter().map(|&v| v == 0).collect())
-            .collect();
-        let segs = ink_strokes(&mask);
+        let segs = ink_strokes(&tone_mask(&g, 0), LonePixels::Dash);
         // top row, bottom row, left column, right column
         assert_eq!(segs.len(), 4);
+    }
+
+    #[test]
+    fn lone_pixel_modes() {
+        // a diagonal staircase of single pixels and one isolated dot
+        let m = mask_from(&["#.....", ".#....", "..#..#"]);
+        let dash = ink_strokes(&m, LonePixels::Dash);
+        let diag = ink_strokes(&m, LonePixels::Diagonal);
+        let drop = ink_strokes(&m, LonePixels::Drop);
+        assert_eq!(dash.len(), 4); // four dashes
+        assert_eq!(diag.len(), 3); // two diagonal links + the isolated dot
+        assert!(drop.is_empty());
     }
 
     #[test]
@@ -605,11 +963,47 @@ mod tests {
     }
 
     #[test]
-    fn default_hatch_spacing() {
-        assert_eq!(hatch_spacings(4, None).unwrap(), vec![(1, 2), (2, 4)]);
-        assert_eq!(hatch_spacings(3, None).unwrap(), vec![(1, 2)]);
-        assert!(hatch_spacings(2, None).unwrap().is_empty());
-        assert!(hatch_spacings(4, Some(&[1])).is_err());
+    fn specks_take_the_surrounding_tone() {
+        let mut g = grid_from(&["3333", "3033", "3311", "3311"]);
+        remove_specks(&mut g, 2);
+        assert_eq!(g, grid_from(&["3333", "3333", "3311", "3311"]));
+    }
+
+    #[test]
+    fn hatch_directions_cover_a_square() {
+        let m = mask_from(&["###", "###", "###"]);
+        assert_eq!(hatch(&m, 1, Angle::Horizontal).len(), 3);
+        assert_eq!(hatch(&m, 1, Angle::Vertical).len(), 3);
+        assert_eq!(hatch(&m, 1, Angle::Down).len(), 5);
+        assert_eq!(hatch(&m, 1, Angle::Up).len(), 5);
+        // every segment of an "up" hatch rises to the right inside the square
+        for ((x0, y0), (x1, y1)) in hatch(&m, 1, Angle::Up) {
+            assert!(x1 > x0 && y1 < y0);
+            assert!([x0, y0, x1, y1].iter().all(|v| (0.0..=3.0).contains(v)));
+        }
+    }
+
+    #[test]
+    fn default_tone_styles() {
+        let o = Options::default();
+        let s = tone_styles(4, &o).unwrap();
+        assert_eq!(s.iter().map(|t| t.spacing).collect::<Vec<_>>(), vec![2, 4]);
+        assert!(s.iter().all(|t| t.angle == Angle::Down && !t.cross));
+        assert!(tone_styles(2, &o).unwrap().is_empty());
+        let bad = Options {
+            hatch: Some(vec![1, 2, 3]),
+            ..Options::default()
+        };
+        assert!(tone_styles(4, &bad).is_err());
+        let one = Options {
+            hatch: Some(vec![3]),
+            angles: Some(vec![Angle::Up]),
+            ..Options::default()
+        };
+        assert!(tone_styles(4, &one)
+            .unwrap()
+            .iter()
+            .all(|t| t.spacing == 3 && t.angle == Angle::Up));
     }
 
     #[test]
@@ -623,21 +1017,68 @@ mod tests {
         });
         let big = RgbImage::from_fn(12, 9, |x, y| *small.get_pixel(x / 3, y / 3));
         assert_eq!(detect_scale(&big), 3);
-        let (grid, tones) = tone_grid(&DynamicImage::ImageRgb8(big), 0, 8, 4);
+        let (grid, tones, palette) = tone_grid(&DynamicImage::ImageRgb8(big), 0, 8, 4);
         assert_eq!((grid.len(), grid[0].len(), tones), (3, 4, 2));
+        assert_eq!(palette, vec![[0, 0, 0], [255, 255, 255]]);
     }
 
     #[test]
     fn sample_town_converts() {
-        let img = image::open(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../examples/sample_town.png"
-        ))
-        .unwrap();
-        let out = convert(&img, &Options::default()).unwrap();
+        let out = convert(&sample(), &Options::default()).unwrap();
         assert_eq!((out.width, out.height, out.tones), (160, 144, 4));
-        assert_eq!(out.hatch, vec![2, 4]);
+        assert_eq!(
+            out.styles.iter().map(|s| s.spacing).collect::<Vec<_>>(),
+            vec![2, 4]
+        );
+        assert_eq!(
+            out.layers.iter().map(|l| l.name).collect::<Vec<_>>(),
+            vec!["shade", "ink"]
+        );
         assert!(out.layers.iter().all(|l| !l.polylines.is_empty()));
         assert!(out.svg.starts_with("<?xml") && out.svg.trim_end().ends_with("</svg>"));
+    }
+
+    #[test]
+    fn layers_can_be_switched() {
+        let opts = Options {
+            ink: false,
+            accent: Some(Accent::default()),
+            ..Options::default()
+        };
+        let out = convert(&sample(), &opts).unwrap();
+        assert_eq!(
+            out.layers.iter().map(|l| l.name).collect::<Vec<_>>(),
+            vec!["shade", "accent"]
+        );
+        assert!(!out.layers[1].polylines.is_empty());
+        let bad = Options {
+            accent: Some(Accent {
+                tones: vec![3],
+                ..Accent::default()
+            }),
+            ..Options::default()
+        };
+        assert!(convert(&sample(), &bad).is_err());
+    }
+
+    #[test]
+    fn min_stroke_length_drops_short_strokes() {
+        let all = convert(&sample(), &Options::default()).unwrap();
+        let some = convert(
+            &sample(),
+            &Options {
+                min_stroke_mm: 1.0,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        let count = |c: &Conversion| c.layers.iter().map(|l| l.polylines.len()).sum::<usize>();
+        assert!(count(&some) < count(&all));
+        for l in some.layers.iter().filter(|l| l.name != "ink") {
+            assert!(l
+                .polylines
+                .iter()
+                .all(|pl| polyline_length(pl) * 0.6 >= 1.0));
+        }
     }
 }

@@ -3,14 +3,16 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Parser;
-use gb_cities::{convert, lengths, Options};
+use clap::{Parser, ValueEnum};
+use gb_cities::{convert, lengths, Accent, Angle, LonePixels, Options};
 
 /// Turn pixel-art bitmaps into clean pen-plotter SVGs.
 ///
 /// The darkest colour becomes centre-line ink strokes, each mid-tone gets
-/// 45 degree hatching (denser for darker tones) and the lightest colour is the
-/// paper. Checkerboard dithering is merged into flat hatching.
+/// hatching (denser for darker tones) and the lightest colour is the paper.
+/// Checkerboard dithering is merged into flat hatching. Mid-tones are numbered
+/// from 1 = darkest; options that take one value per tone also accept a single
+/// value for all of them.
 #[derive(Parser)]
 #[command(name = "gb-cities", version)]
 struct Args {
@@ -18,78 +20,162 @@ struct Args {
     input: PathBuf,
     /// SVG to write [default: input name + .svg]
     output: Option<PathBuf>,
+
     /// Size of one art pixel on paper, in mm
-    #[arg(long, default_value_t = 0.6)]
+    #[arg(long, default_value_t = 0.6, help_heading = "Paper")]
     pixel_mm: f64,
-    /// Hatch spacing per mid-tone, darkest first, comma separated; 0 = leave blank
-    /// [default for 4 tones: 2,4]
-    #[arg(long, value_delimiter = ',')]
-    hatch: Vec<u32>,
-    /// Image pixels per art pixel; 0 = detect
-    #[arg(long, default_value_t = 0)]
-    scale: u32,
-    /// Don't merge checkerboard dithering
-    #[arg(long)]
-    keep_dither: bool,
     /// Pen width written into the SVG, in mm (display only)
-    #[arg(long, default_value_t = 0.4)]
+    #[arg(long, default_value_t = 0.4, help_heading = "Paper")]
     stroke_mm: f64,
+
+    /// Hatch spacing per mid-tone (every Nth line; 1 = densest, 0 = blank)
+    /// [default for 4 tones: 2,4]
+    #[arg(long, value_delimiter = ',', help_heading = "Shading")]
+    hatch: Vec<u32>,
+    /// Hatch angle per mid-tone in degrees: 0, 45, 90 or 135 [default: 135]
+    #[arg(
+        long,
+        value_delimiter = ',',
+        allow_hyphen_values = true,
+        help_heading = "Shading"
+    )]
+    angle: Vec<i32>,
+    /// Mid-tones to crosshatch (also hatched at the perpendicular angle), e.g. 1
+    #[arg(long, value_delimiter = ',', help_heading = "Shading")]
+    cross: Vec<usize>,
+    /// Dither merging: 0 = off, 1 = gentle, 2 = normal, 3 = strong
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u8).range(0..=3), help_heading = "Shading")]
+    dither_merge: u8,
+
+    /// Add the accent layer over these mid-tones, e.g. 1 (a second pass, for a darker or second pen)
+    #[arg(long, value_delimiter = ',', help_heading = "Accent layer")]
+    accent: Vec<usize>,
+    /// Accent hatch spacing
+    #[arg(long, default_value_t = 2, help_heading = "Accent layer")]
+    accent_hatch: u32,
+    /// Accent angle in degrees [default: across each tone's shading]
+    #[arg(long, allow_hyphen_values = true, help_heading = "Accent layer")]
+    accent_angle: Option<i32>,
+
+    /// Ink pixels outside horizontal and vertical runs
+    #[arg(long, value_enum, default_value_t = Lone::Dash, help_heading = "Ink")]
+    lone_pixels: Lone,
+
+    /// Remove areas of one colour smaller than this many pixels (0 = keep all)
+    #[arg(long, default_value_t = 0, help_heading = "Cleanup")]
+    min_speck: usize,
+    /// Leave out strokes shorter than this, in mm
+    #[arg(long, default_value_t = 0.0, help_heading = "Cleanup")]
+    min_stroke_mm: f64,
+    /// Pen-down join distance, as a multiple of the normal (0 = always lift the pen)
+    #[arg(long, default_value_t = 1.0, help_heading = "Cleanup")]
+    join: f64,
+
+    /// Leave out the ink layer
+    #[arg(long, help_heading = "Layers")]
+    no_ink: bool,
+    /// Leave out the shade layer
+    #[arg(long, help_heading = "Layers")]
+    no_shade: bool,
+
+    /// Image pixels per art pixel; 0 = detect
+    #[arg(long, default_value_t = 0, help_heading = "Input")]
+    scale: u32,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Lone {
+    /// A short dash through each one
+    Dash,
+    /// Join diagonal steps with diagonal lines
+    Diagonal,
+    /// Leave them out
+    Drop,
+}
+
+fn angle(deg: i32) -> Result<Angle, String> {
+    Angle::from_degrees(deg).ok_or_else(|| format!("angle {deg}: use 0, 45, 90 or 135"))
+}
+
+fn options(args: &Args) -> Result<Options, String> {
+    let angles: Vec<Angle> = args
+        .angle
+        .iter()
+        .map(|&d| angle(d))
+        .collect::<Result<_, _>>()?;
+    Ok(Options {
+        pixel_mm: args.pixel_mm,
+        stroke_mm: args.stroke_mm,
+        scale: args.scale,
+        hatch: (!args.hatch.is_empty()).then(|| args.hatch.clone()),
+        angles: (!angles.is_empty()).then_some(angles),
+        cross: args.cross.clone(),
+        dither_merge: args.dither_merge,
+        min_speck: args.min_speck,
+        lone_pixels: match args.lone_pixels {
+            Lone::Dash => LonePixels::Dash,
+            Lone::Diagonal => LonePixels::Diagonal,
+            Lone::Drop => LonePixels::Drop,
+        },
+        min_stroke_mm: args.min_stroke_mm,
+        join: args.join.max(0.0),
+        ink: !args.no_ink,
+        shade: !args.no_shade,
+        accent: if args.accent.is_empty() {
+            None
+        } else {
+            Some(Accent {
+                tones: args.accent.clone(),
+                spacing: args.accent_hatch.max(1),
+                angle: args.accent_angle.map(angle).transpose()?,
+            })
+        },
+    })
 }
 
 fn main() -> ExitCode {
     let args = Args::parse();
-    let img = match image::open(&args.input) {
-        Ok(img) => img,
-        Err(e) => {
-            eprintln!("error: {}: {e}", args.input.display());
-            return ExitCode::FAILURE;
+    let run = || -> Result<(), String> {
+        let opts = options(&args)?;
+        let img = image::open(&args.input).map_err(|e| format!("{}: {e}", args.input.display()))?;
+        let out = convert(&img, &opts)?;
+
+        let p = args.pixel_mm;
+        println!(
+            "{}: {} x {} art pixels, {} tones",
+            args.input.display(),
+            out.width,
+            out.height,
+            out.tones
+        );
+        for layer in &out.layers {
+            let (draw, up) = lengths(&layer.polylines);
+            println!(
+                "  {:5}: {:5} strokes, {:5.1} m drawn, {:4.1} m pen-up",
+                layer.name,
+                layer.polylines.len(),
+                draw * p / 1000.0,
+                up * p / 1000.0
+            );
         }
+        let output = args
+            .output
+            .clone()
+            .unwrap_or_else(|| args.input.with_extension("svg"));
+        std::fs::write(&output, &out.svg).map_err(|e| format!("{}: {e}", output.display()))?;
+        println!(
+            "-> {} ({:.0} x {:.0} mm)",
+            output.display(),
+            out.width as f64 * p,
+            out.height as f64 * p
+        );
+        Ok(())
     };
-    let opts = Options {
-        pixel_mm: args.pixel_mm,
-        stroke_mm: args.stroke_mm,
-        hatch: (!args.hatch.is_empty()).then(|| args.hatch.clone()),
-        scale: args.scale,
-        keep_dither: args.keep_dither,
-    };
-    let out = match convert(&img, &opts) {
-        Ok(out) => out,
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
-            return ExitCode::FAILURE;
+            ExitCode::FAILURE
         }
-    };
-
-    let p = args.pixel_mm;
-    println!(
-        "{}: {} x {} art pixels, {} tones",
-        args.input.display(),
-        out.width,
-        out.height,
-        out.tones
-    );
-    for layer in &out.layers {
-        let (draw, up) = lengths(&layer.polylines);
-        println!(
-            "  {:5}: {:5} strokes, {:5.1} m drawn, {:4.1} m pen-up",
-            layer.name,
-            layer.polylines.len(),
-            draw * p / 1000.0,
-            up * p / 1000.0
-        );
     }
-    let output = args
-        .output
-        .unwrap_or_else(|| args.input.with_extension("svg"));
-    if let Err(e) = std::fs::write(&output, &out.svg) {
-        eprintln!("error: {}: {e}", output.display());
-        return ExitCode::FAILURE;
-    }
-    println!(
-        "-> {} ({:.0} x {:.0} mm)",
-        output.display(),
-        out.width as f64 * p,
-        out.height as f64 * p
-    );
-    ExitCode::SUCCESS
 }

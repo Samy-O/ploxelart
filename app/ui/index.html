@@ -31,30 +31,89 @@
   </header>
 
   <wa-split-panel class="workspace" primary="start" position-in-pixels="320" snap="320px">
-    <aside slot="start" class="sidebar wa-stack wa-gap-l">
+    <aside slot="start" id="sidebar" class="sidebar wa-stack wa-gap-l">
+      <div class="wa-split">
+        <h2 class="wa-heading-xs">Settings</h2>
+        <wa-button id="reset" appearance="plain" size="xs" disabled>
+          <wa-icon slot="start" name="rotate-left"></wa-icon>
+          Reset
+        </wa-button>
+      </div>
+
+      <section class="wa-stack wa-gap-s">
+        <h2 class="wa-heading-xs">Layers</h2>
+        <wa-switch id="layer-shade" class="opt" checked disabled>Shading</wa-switch>
+        <wa-switch id="layer-accent" class="opt" disabled
+                   hint="Extra hatching on chosen tones, for a darker or second-colour pen.">Accent</wa-switch>
+        <wa-switch id="layer-ink" class="opt" checked disabled>Ink outlines</wa-switch>
+      </section>
+
       <section class="wa-stack wa-gap-m">
         <h2 class="wa-heading-xs">Paper</h2>
-        <wa-number-input id="pixel-mm" label="Pixel size" hint="Size of one art pixel on paper."
+        <wa-number-input id="pixel-mm" class="opt" label="Pixel size" hint="Size of one art pixel on paper."
                          value="0.6" min="0.1" max="10" step="0.05" disabled>
           <span slot="end" class="unit">mm</span>
         </wa-number-input>
       </section>
 
-      <section class="wa-stack wa-gap-m">
+      <section id="shading" class="wa-stack wa-gap-m">
         <h2 class="wa-heading-xs">Shading</h2>
-        <wa-input id="hatch" label="Hatch spacing" placeholder="auto" disabled
-                  hint="Per mid-tone, darkest first, e.g. 2,4. 1 is densest, 0 leaves a tone blank."></wa-input>
-        <wa-switch id="merge-dither" checked disabled
-                   hint="Plot checkerboard dithering as even hatching.">Merge dithering</wa-switch>
+        <div id="tone-list" class="wa-stack wa-gap-s"></div>
+        <wa-slider id="dither-merge" class="opt" label="Dither merging" min="0" max="3" step="1" value="2"
+                   with-markers hint="How readily checkerboard patterns become even hatching." disabled>
+          <span slot="reference">Off</span>
+          <span slot="reference">Gentle</span>
+          <span slot="reference">Normal</span>
+          <span slot="reference">Strong</span>
+        </wa-slider>
+      </section>
+
+      <section id="accent" class="wa-stack wa-gap-m" hidden>
+        <h2 class="wa-heading-xs">Accent</h2>
+        <wa-checkbox-group id="accent-tones" label="Tones" orientation="horizontal"></wa-checkbox-group>
+        <div class="wa-grid wa-gap-s pair">
+          <wa-number-input id="accent-spacing" class="opt" label="Spacing" value="2" min="1" max="12" step="1" without-steppers></wa-number-input>
+          <wa-select id="accent-angle" class="opt" label="Angle" value="across">
+            <wa-option value="across">Across</wa-option>
+            <wa-option value="0">― 0°</wa-option>
+            <wa-option value="45">╱ 45°</wa-option>
+            <wa-option value="90">│ 90°</wa-option>
+            <wa-option value="135">╲ 135°</wa-option>
+          </wa-select>
+        </div>
+      </section>
+
+      <section class="wa-stack wa-gap-m">
+        <h2 class="wa-heading-xs">Ink</h2>
+        <wa-select id="lone-pixels" class="opt" label="Lone pixels" value="dash" disabled
+                   hint="Ink pixels outside straight runs: dots and diagonal steps.">
+          <wa-option value="dash">Short dash</wa-option>
+          <wa-option value="diagonal">Join diagonals</wa-option>
+          <wa-option value="drop">Leave out</wa-option>
+        </wa-select>
+      </section>
+
+      <section class="wa-stack wa-gap-m">
+        <h2 class="wa-heading-xs">Cleanup</h2>
+        <wa-number-input id="min-speck" class="opt" label="Remove specks" value="0" min="0" max="64" step="1" disabled
+                         hint="Areas smaller than this take the colour around them. 0 keeps all.">
+          <span slot="end" class="unit">px</span>
+        </wa-number-input>
+        <wa-number-input id="min-stroke-mm" class="opt" label="Shortest hatch stroke" value="0" min="0" max="20" step="0.25" disabled
+                         hint="Hatching strokes shorter than this are left out.">
+          <span slot="end" class="unit">mm</span>
+        </wa-number-input>
+        <wa-slider id="join" class="opt" label="Pen-down joins" min="0" max="3" step="0.25" value="1" with-tooltip disabled
+                   hint="How far apart lines can be and still be drawn without lifting the pen. 0 always lifts."></wa-slider>
       </section>
 
       <wa-details summary="Advanced">
         <div class="wa-stack wa-gap-m">
-          <wa-number-input id="scale" label="Image scale" hint="Image pixels per art pixel. 0 detects it."
+          <wa-number-input id="scale" class="opt" label="Image scale" hint="Image pixels per art pixel. 0 detects it."
                            value="0" min="0" max="16" step="1" disabled>
             <span slot="end" class="unit">×</span>
           </wa-number-input>
-          <wa-number-input id="stroke-mm" label="Pen width" hint="Line width in the SVG, for display only."
+          <wa-number-input id="stroke-mm" class="opt" label="Pen width" hint="Line width in the SVG, for display only."
                            value="0.4" min="0.05" max="3" step="0.05" disabled>
             <span slot="end" class="unit">mm</span>
           </wa-number-input>
@@ -76,6 +135,10 @@
           <div class="stat-row wa-split">
             <span class="wa-cluster wa-gap-2xs"><wa-icon name="image"></wa-icon>Art</span>
             <span id="stat-art"></span>
+          </div>
+          <div class="stat-row wa-split">
+            <span class="wa-cluster wa-gap-2xs"><wa-icon name="pen-nib"></wa-icon>Total</span>
+            <strong id="stat-total"></strong>
           </div>
           <wa-divider></wa-divider>
           <div id="stat-layers" class="wa-stack wa-gap-s"></div>

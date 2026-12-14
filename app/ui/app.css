@@ -61,8 +61,23 @@ body {
   font-size: var(--wa-font-size-s);
 }
 
+.tone-card {
+  padding: var(--wa-space-s) var(--wa-space-m);
+  border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  border-radius: var(--wa-border-radius-m);
+  background: var(--wa-color-surface-raised);
+}
+.tone-row wa-number-input {
+  width: 10ch;
+}
+.tone-card wa-radio {
+  font-family: var(--wa-font-family-code);
+}
+.pair {
+  --min-column-size: 10ch;
+}
+
 .stats {
-  margin-top: auto;
   font-size: var(--wa-font-size-s);
   font-variant-numeric: tabular-nums;
 }

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use gb_cities::{convert, lengths, Options};
+use gb_cities::{convert, layer_colour, lengths, Accent, Angle, LonePixels, Options};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
@@ -13,22 +13,62 @@ const IMAGE_EXTENSIONS: &[&str] = &["png", "gif", "bmp", "jpg", "jpeg", "webp"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct UiTone {
+    spacing: u32,
+    /// Degrees: 0, 45, 90 or 135.
+    angle: i32,
+    cross: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UiAccent {
+    /// Mid-tones, from 1 = darkest.
+    tones: Vec<usize>,
+    spacing: u32,
+    /// Degrees, or None to cross each tone's shading.
+    angle: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct UiOptions {
     pixel_mm: f64,
     stroke_mm: f64,
-    /// Comma-separated spacings, empty for the default.
-    hatch: String,
     scale: u32,
-    keep_dither: bool,
+    /// One entry per mid-tone, darkest first; None for the defaults.
+    tones: Option<Vec<UiTone>>,
+    dither_merge: u8,
+    min_speck: usize,
+    /// "dash", "diagonal" or "drop".
+    lone_pixels: String,
+    min_stroke_mm: f64,
+    join: f64,
+    ink: bool,
+    shade: bool,
+    accent: Option<UiAccent>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LayerStats {
     name: String,
+    colour: String,
     strokes: usize,
     drawn_mm: f64,
     pen_up_mm: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToneInfo {
+    /// Mid-tone number, from 1 = darkest.
+    level: usize,
+    /// The tone's colour in the bitmap, as #rrggbb.
+    colour: String,
+    spacing: u32,
+    angle: i32,
+    cross: bool,
 }
 
 #[derive(Serialize)]
@@ -37,8 +77,11 @@ struct Converted {
     svg: String,
     width: usize,
     height: usize,
+    /// Number of tones, including ink and paper.
     tones: usize,
-    hatch: Vec<u32>,
+    /// Ink colour, mid-tones, paper colour, as #rrggbb.
+    palette: Vec<String>,
+    mid_tones: Vec<ToneInfo>,
     width_mm: f64,
     height_mm: f64,
     layers: Vec<LayerStats>,
@@ -52,19 +95,58 @@ struct Source {
     data_url: String,
 }
 
-fn parse_hatch(text: &str) -> Result<Option<Vec<u32>>, String> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(None);
-    }
-    text.split(',')
-        .map(|v| {
-            v.trim()
-                .parse::<u32>()
-                .map_err(|_| format!("hatch: '{}' is not a whole number", v.trim()))
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Some)
+fn hex(c: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+}
+
+fn angle(deg: i32) -> Result<Angle, String> {
+    Angle::from_degrees(deg).ok_or_else(|| format!("angle {deg}: use 0, 45, 90 or 135"))
+}
+
+fn to_options(o: UiOptions) -> Result<Options, String> {
+    let (hatch, angles, cross) = match &o.tones {
+        Some(t) if !t.is_empty() => (
+            Some(t.iter().map(|t| t.spacing).collect()),
+            Some(
+                t.iter()
+                    .map(|t| angle(t.angle))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            t.iter()
+                .enumerate()
+                .filter(|(_, t)| t.cross)
+                .map(|(i, _)| i + 1)
+                .collect(),
+        ),
+        _ => (None, None, Vec::new()),
+    };
+    Ok(Options {
+        pixel_mm: o.pixel_mm,
+        stroke_mm: o.stroke_mm,
+        scale: o.scale,
+        hatch,
+        angles,
+        cross,
+        dither_merge: o.dither_merge.min(3),
+        min_speck: o.min_speck,
+        lone_pixels: match o.lone_pixels.as_str() {
+            "diagonal" => LonePixels::Diagonal,
+            "drop" => LonePixels::Drop,
+            _ => LonePixels::Dash,
+        },
+        min_stroke_mm: o.min_stroke_mm.max(0.0),
+        join: o.join.max(0.0),
+        ink: o.ink,
+        shade: o.shade,
+        accent: match o.accent {
+            Some(a) if !a.tones.is_empty() => Some(Accent {
+                tones: a.tones,
+                spacing: a.spacing.max(1),
+                angle: a.angle.map(angle).transpose()?,
+            }),
+            _ => None,
+        },
+    })
 }
 
 #[tauri::command]
@@ -118,13 +200,7 @@ async fn convert_image(path: String, options: UiOptions) -> Result<Converted, St
         .map_err(|e| format!("{path}: {e}"))?
         .decode()
         .map_err(|e| format!("{path}: {e}"))?;
-    let opts = Options {
-        pixel_mm: options.pixel_mm,
-        stroke_mm: options.stroke_mm,
-        hatch: parse_hatch(&options.hatch)?,
-        scale: options.scale,
-        keep_dither: options.keep_dither,
-    };
+    let opts = to_options(options)?;
     let out = convert(&img, &opts)?;
     let p = opts.pixel_mm;
     let layers = out
@@ -134,6 +210,7 @@ async fn convert_image(path: String, options: UiOptions) -> Result<Converted, St
             let (draw, up) = lengths(&l.polylines);
             LayerStats {
                 name: l.name.to_string(),
+                colour: layer_colour(l.name).to_string(),
                 strokes: l.polylines.len(),
                 drawn_mm: draw * p,
                 pen_up_mm: up * p,
@@ -143,11 +220,22 @@ async fn convert_image(path: String, options: UiOptions) -> Result<Converted, St
     Ok(Converted {
         width_mm: out.width as f64 * p,
         height_mm: out.height as f64 * p,
+        palette: out.palette.iter().map(|&c| hex(c)).collect(),
+        mid_tones: out
+            .styles
+            .iter()
+            .map(|s| ToneInfo {
+                level: s.level,
+                colour: hex(out.palette[s.level]),
+                spacing: s.spacing,
+                angle: s.angle.degrees(),
+                cross: s.cross,
+            })
+            .collect(),
         svg: out.svg,
         width: out.width,
         height: out.height,
         tones: out.tones,
-        hatch: out.hatch,
         layers,
     })
 }
