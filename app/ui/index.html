@@ -1,64 +1,118 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="wa-theme-default wa-palette-default wa-brand-green wa-light" data-webawesome="vendor/webawesome">
 <head>
   <meta charset="utf-8">
   <title>GB Cities</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="vendor/webawesome/styles/webawesome.css">
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="main.js"></script>
 </head>
 <body>
-  <aside>
-    <h1>GB Cities</h1>
-    <p class="tagline">Pixel art to pen-plotter SVG</p>
+  <header class="toolbar wa-cluster wa-gap-s wa-align-items-center">
+    <img class="logo" src="logo.png" alt="">
+    <h1 class="wa-heading-s">GB Cities</h1>
+    <wa-tag id="file-name" size="s" appearance="outlined" hidden></wa-tag>
+    <wa-spinner id="busy" hidden></wa-spinner>
 
-    <button id="open" class="primary">Open image…</button>
-    <p id="source-name" class="muted">or drop a PNG, GIF or BMP on the window</p>
+    <div class="toolbar-actions wa-cluster wa-gap-xs">
+      <wa-button id="open" appearance="outlined" size="s">
+        <wa-icon slot="start" name="folder-open"></wa-icon>
+        Open
+      </wa-button>
+      <wa-button id="save" variant="brand" size="s" disabled>
+        <wa-icon slot="start" name="floppy-disk"></wa-icon>
+        Save SVG
+      </wa-button>
+      <wa-button id="theme" appearance="plain" size="s">
+        <wa-icon name="moon" label="Switch to dark mode"></wa-icon>
+      </wa-button>
+    </div>
+  </header>
 
-    <fieldset id="options" disabled>
-      <label>Pixel size
-        <span class="field"><input id="pixel-mm" type="number" min="0.1" max="10" step="0.05" value="0.6"> mm</span>
-      </label>
-      <label>Hatch spacing
-        <span class="field"><input id="hatch" type="text" placeholder="auto" spellcheck="false"></span>
-        <small>per mid-tone, darkest first, e.g. <code>2,4</code>. 1 is densest, 0 leaves a tone blank.</small>
-      </label>
-      <label>Image scale
-        <span class="field"><input id="scale" type="number" min="0" max="16" step="1" value="0"> ×</span>
-        <small>image pixels per art pixel; 0 detects it.</small>
-      </label>
-      <label>Pen width
-        <span class="field"><input id="stroke-mm" type="number" min="0.05" max="3" step="0.05" value="0.4"> mm</span>
-      </label>
-      <label class="check"><input id="keep-dither" type="checkbox"> Keep dithering as is</label>
-    </fieldset>
+  <wa-split-panel class="workspace" primary="start" position-in-pixels="320" snap="320px">
+    <aside slot="start" class="sidebar wa-stack wa-gap-l">
+      <section class="wa-stack wa-gap-m">
+        <h2 class="wa-heading-xs">Paper</h2>
+        <wa-number-input id="pixel-mm" label="Pixel size" hint="Size of one art pixel on paper."
+                         value="0.6" min="0.1" max="10" step="0.05" disabled>
+          <span slot="end" class="unit">mm</span>
+        </wa-number-input>
+      </section>
 
-    <section id="stats" hidden>
-      <h2>Plot</h2>
-      <dl>
-        <dt>Size</dt><dd id="stat-size"></dd>
-        <dt>Art</dt><dd id="stat-art"></dd>
-        <dt>Hatch</dt><dd id="stat-hatch"></dd>
-      </dl>
-      <table id="stat-layers">
-        <thead><tr><th>Layer</th><th>Strokes</th><th>Drawn</th><th>Pen-up</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </section>
+      <section class="wa-stack wa-gap-m">
+        <h2 class="wa-heading-xs">Shading</h2>
+        <wa-input id="hatch" label="Hatch spacing" placeholder="auto" disabled
+                  hint="Per mid-tone, darkest first, e.g. 2,4. 1 is densest, 0 leaves a tone blank."></wa-input>
+        <wa-switch id="merge-dither" checked disabled
+                   hint="Plot checkerboard dithering as even hatching.">Merge dithering</wa-switch>
+      </section>
 
-    <button id="save" class="primary" disabled>Save SVG…</button>
-    <p id="status" class="muted" role="status"></p>
-  </aside>
+      <wa-details summary="Advanced">
+        <div class="wa-stack wa-gap-m">
+          <wa-number-input id="scale" label="Image scale" hint="Image pixels per art pixel. 0 detects it."
+                           value="0" min="0" max="16" step="1" disabled>
+            <span slot="end" class="unit">×</span>
+          </wa-number-input>
+          <wa-number-input id="stroke-mm" label="Pen width" hint="Line width in the SVG, for display only."
+                           value="0.4" min="0.05" max="3" step="0.05" disabled>
+            <span slot="end" class="unit">mm</span>
+          </wa-number-input>
+        </div>
+      </wa-details>
 
-  <main>
-    <figure>
-      <figcaption>Bitmap</figcaption>
-      <div class="frame"><img id="source" alt=""></div>
-    </figure>
-    <figure>
-      <figcaption>Plotter preview</figcaption>
-      <div class="frame paper" id="preview"></div>
-    </figure>
-  </main>
+      <wa-callout id="error" variant="danger" size="s" hidden>
+        <wa-icon slot="icon" name="circle-exclamation"></wa-icon>
+        <span id="error-text"></span>
+      </wa-callout>
 
-  <script src="main.js"></script>
+      <wa-card id="stats" class="stats" hidden>
+        <h2 slot="header" class="wa-heading-xs">Plot</h2>
+        <div class="wa-stack wa-gap-s">
+          <div class="stat-row wa-split">
+            <span class="wa-cluster wa-gap-2xs"><wa-icon name="ruler-combined"></wa-icon>Size</span>
+            <strong id="stat-size"></strong>
+          </div>
+          <div class="stat-row wa-split">
+            <span class="wa-cluster wa-gap-2xs"><wa-icon name="image"></wa-icon>Art</span>
+            <span id="stat-art"></span>
+          </div>
+          <wa-divider></wa-divider>
+          <div id="stat-layers" class="wa-stack wa-gap-s"></div>
+        </div>
+      </wa-card>
+    </aside>
+
+    <main slot="end" class="stage-area">
+      <div id="empty" class="empty wa-stack wa-gap-m wa-align-items-center">
+        <wa-icon name="file-import" class="empty-icon"></wa-icon>
+        <h2 class="wa-heading-m">Open a pixel-art image</h2>
+        <p class="wa-body-s wa-color-text-quiet">PNG, GIF, BMP, JPEG or WebP. You can also drop a file on the window.</p>
+        <wa-button id="open-empty" variant="brand">
+          <wa-icon slot="start" name="folder-open"></wa-icon>
+          Open image
+        </wa-button>
+      </div>
+
+      <div id="viewer" class="viewer wa-stack wa-gap-m" hidden>
+        <wa-radio-group id="view" orientation="horizontal" size="s" value="compare" label="View" class="view-switch">
+          <wa-radio appearance="button" value="compare"><wa-icon slot="start" name="arrows-left-right"></wa-icon>Compare</wa-radio>
+          <wa-radio appearance="button" value="bitmap"><wa-icon slot="start" name="image"></wa-icon>Bitmap</wa-radio>
+          <wa-radio appearance="button" value="plot"><wa-icon slot="start" name="pen-nib"></wa-icon>Plot</wa-radio>
+        </wa-radio-group>
+
+        <div class="stage-fit">
+          <div id="stage" class="stage">
+            <wa-comparison id="compare" position="50">
+              <img slot="before" class="bitmap" alt="Original bitmap">
+              <div slot="after" class="paper plot"></div>
+            </wa-comparison>
+            <img id="bitmap-only" class="bitmap" alt="Original bitmap" hidden>
+            <div id="plot-only" class="paper plot" hidden></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </wa-split-panel>
 </body>
 </html>

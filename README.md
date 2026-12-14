@@ -63,7 +63,7 @@ PNG, GIF, BMP, JPEG and WebP files are supported.
 | Folder | |
 |---|---|
 | `crates/gb-cities` | the converter library and the `gb-cities` command |
-| `app` | the Tauri desktop app: `src-tauri` (Rust) and `ui` (plain HTML, CSS and JavaScript, no build step) |
+| `app` | the Tauri desktop app: `src-tauri` (Rust) and `ui` (HTML and JavaScript with [Web Awesome](https://webawesome.com) components, no build step) |
 | `examples` | the sample town and the script that draws it |
 | `tools` | the script that draws the app icon |
 
@@ -91,3 +91,5 @@ When you plot art from existing games, check the rights to it before sharing or 
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+The desktop app bundles [Web Awesome](https://webawesome.com) (MIT, `app/ui/vendor/webawesome`) and a few [Font Awesome Free](https://fontawesome.com) icons (CC BY 4.0, `app/ui/vendor/fontawesome`).

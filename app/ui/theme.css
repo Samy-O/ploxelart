@@ -1,0 +1,15 @@
+/*
+ * Shared look for Samy-O's desktop tools, on top of Web Awesome's default theme.
+ * The <html> element carries: wa-theme-default wa-palette-default wa-brand-green
+ * plus wa-light or wa-dark. Keep every --wa-* override in this file so other apps
+ * can copy it as is.
+ */
+:root,
+.wa-light,
+.wa-dark {
+  --wa-font-family-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --wa-font-family-heading: var(--wa-font-family-body);
+  --wa-font-family-code: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+  --wa-border-radius-scale: 1.25;
+  --wa-space-scale: 0.95;
+}
