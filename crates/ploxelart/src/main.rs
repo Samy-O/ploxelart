@@ -31,10 +31,22 @@ struct Args {
     #[arg(long, default_value_t = 0.4, help_heading = "Paper")]
     stroke_mm: f64,
 
-    /// Trade detail for fewer strokes. Medium and strong also change the
-    /// defaults of --lone-pixels, --min-stroke-mm and --join
+    /// Preset that trades detail for fewer strokes. It only sets the defaults
+    /// of the options that mention it
     #[arg(long, value_enum, default_value_t = Level::Light, help_heading = "Simplify")]
     simplify: Level,
+    /// Widest gap, in pixels, that hatch lines run straight across
+    /// [default: 2; 0 for --simplify off, 3 for strong]
+    #[arg(long, help_heading = "Simplify")]
+    bridge: Option<usize>,
+    /// Let hatching run on under the ink lines [default: yes; no for
+    /// --simplify off]
+    #[arg(long, value_enum, help_heading = "Simplify")]
+    under_ink: Option<Switch>,
+    /// Merge checkerboards between any tones, not only the lightest and the
+    /// paper [default: no; yes from --simplify medium]
+    #[arg(long, value_enum, help_heading = "Simplify")]
+    dither_all: Option<Switch>,
 
     /// Hatch spacing per mid-tone (every Nth line; 1 = densest, 0 = blank)
     /// [default for 4 tones: 2,4]
@@ -88,8 +100,12 @@ struct Args {
     ink_stroke_mm: Option<f64>,
 
     /// Remove areas of one colour smaller than this many pixels (0 = keep all)
-    #[arg(long, default_value_t = 0, help_heading = "Cleanup")]
-    min_speck: usize,
+    /// [default: 0, or 6 for --simplify strong]
+    #[arg(long, help_heading = "Cleanup")]
+    min_speck: Option<usize>,
+    /// Let --min-speck change the ink too
+    #[arg(long, help_heading = "Cleanup")]
+    speck_ink: bool,
     /// Leave out hatch strokes shorter than this, in mm [default: 0; 2 for
     /// --simplify medium, 3 for strong]
     #[arg(long, help_heading = "Cleanup")]
@@ -115,6 +131,12 @@ struct Args {
     /// Also save the art (cropped) as a PNG with one pixel per art pixel
     #[arg(long, help_heading = "Input")]
     save_art: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum Switch {
+    Yes,
+    No,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -153,17 +175,21 @@ fn options(args: &Args) -> Result<Options, String> {
         .iter()
         .map(|&d| angle(d))
         .collect::<Result<_, _>>()?;
-    let simplify = match args.simplify {
+    let mut preset = Options::default();
+    match args.simplify {
         Level::Off => Simplify::Off,
         Level::Light => Simplify::Light,
         Level::Medium => Simplify::Medium,
         Level::Strong => Simplify::Strong,
-    };
+    }
+    .apply(&mut preset);
+    let switch = |s: Option<Switch>, default| s.map_or(default, |s| s == Switch::Yes);
     Ok(Options {
         pixel_mm: args.pixel_mm,
         stroke_mm: args.stroke_mm,
         scale: args.scale,
-        simplify,
+        bridge: args.bridge.unwrap_or(preset.bridge),
+        under_ink: switch(args.under_ink, preset.under_ink),
         hatch: (!args.hatch.is_empty()).then(|| args.hatch.clone()),
         angles: (!angles.is_empty()).then_some(angles),
         cross: args.cross.clone(),
@@ -178,15 +204,17 @@ fn options(args: &Args) -> Result<Options, String> {
             )
         },
         dither_merge: args.dither_merge,
-        min_speck: args.min_speck,
+        dither_all: switch(args.dither_all, preset.dither_all),
+        min_speck: args.min_speck.unwrap_or(preset.min_speck),
+        speck_ink: args.speck_ink,
         lone_pixels: match args.lone_pixels {
             Some(Lone::Dash) => LonePixels::Dash,
             Some(Lone::Diagonal) => LonePixels::Diagonal,
             Some(Lone::Drop) => LonePixels::Drop,
-            None => simplify.lone_pixels(),
+            None => preset.lone_pixels,
         },
-        min_stroke_mm: args.min_stroke_mm.unwrap_or(simplify.min_stroke_mm()),
-        join: args.join.unwrap_or(simplify.join()).max(0.0),
+        min_stroke_mm: args.min_stroke_mm.unwrap_or(preset.min_stroke_mm),
+        join: args.join.unwrap_or(preset.join).max(0.0),
         ink: !args.no_ink,
         ink_pen: colour(&args.ink_pen)?,
         ink_stroke_mm: args.ink_stroke_mm,

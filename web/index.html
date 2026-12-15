@@ -90,6 +90,9 @@
           <wa-radio appearance="button" value="strong">Strong</wa-radio>
         </wa-radio-group>
         <span id="simplify-hint" class="wa-body-xs wa-color-text-quiet"></span>
+        <wa-slider id="bridge" class="opt" label="Join hatching across gaps" min="0" max="8" step="1" value="2" with-tooltip size="s" disabled
+                   hint="Widest gap, in pixels, that a hatch line runs straight across. 0 stops at every gap."></wa-slider>
+        <wa-switch id="under-ink" class="opt" size="s" checked disabled>Hatch under the contour</wa-switch>
       </section>
 
       <section id="contour" class="layer-card wa-stack wa-gap-s">
@@ -133,16 +136,20 @@
             <span slot="reference">Normal</span>
             <span slot="reference">Strong</span>
           </wa-slider>
+          <wa-switch id="dither-all" class="opt" size="s" disabled
+                     hint="Otherwise only those of the lightest tone and the paper.">Merge the checkerboards of all tones</wa-switch>
           <wa-number-input id="min-speck" class="opt" label="Remove specks" value="0" min="0" max="64" step="1" disabled
                            hint="Areas smaller than this take the colour around them. 0 keeps all.">
             <span slot="end" class="unit">px</span>
           </wa-number-input>
+          <wa-switch id="speck-ink" class="opt" size="s" disabled
+                     hint="Otherwise the contour is kept as it is.">Remove specks of the contour too</wa-switch>
           <wa-number-input id="min-stroke-mm" class="opt" label="Shortest hatch stroke" value="0" min="0" max="20" step="0.25" disabled
                            hint="Hatching strokes shorter than this are left out.">
             <span slot="end" class="unit">mm</span>
           </wa-number-input>
-          <wa-slider id="join" class="opt" label="Pen-down joins" min="0" max="3" step="0.25" value="1" with-tooltip disabled
-                     hint="How far apart lines can be and still be drawn without lifting the pen. 0 always lifts."></wa-slider>
+          <wa-slider id="join" class="opt" label="Link neighbouring lines" min="0" max="3" step="0.25" value="1" with-tooltip disabled
+                     hint="How far apart two lines can be and still be drawn without lifting the pen. 0 always lifts."></wa-slider>
           <wa-number-input id="scale" class="opt" label="Image scale" hint="Image pixels per art pixel. 0 detects it and recovers resized images. 1 uses the image as it is."
                            value="0" min="0" max="16" step="1" disabled>
             <span slot="end" class="unit">×</span>

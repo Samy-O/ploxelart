@@ -115,61 +115,42 @@ pub enum LonePixels {
     Drop,
 }
 
-/// How far to simplify the drawing to save pen lifts.
+/// Presets that trade detail for fewer pen lifts: each one sets a group of
+/// [`Options`], which can be changed afterwards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Simplify {
     /// Hatching stops at every pixel of another colour.
     Off,
-    /// Hatch lines run on across gaps of up to 2 pixels, and under the
-    /// contour, which covers them (the default).
+    /// Hatch lines run on across tiny gaps and under the contour (the default).
     Light,
-    /// Also merge checkerboards between any mid-tones and the paper.
+    /// Also merge all checkerboards and drop short strokes.
     Medium,
-    /// Bridge wider gaps, and absorb small spots of other tones. The contour
-    /// is kept.
+    /// Bridge wider gaps and absorb small spots.
     Strong,
 }
 
 impl Simplify {
-    /// Widest gap a hatch line runs across, in pixels.
-    fn gap(self) -> usize {
-        match self {
+    pub fn apply(self, opts: &mut Options) {
+        let more = matches!(self, Simplify::Medium | Simplify::Strong);
+        opts.bridge = match self {
             Simplify::Off => 0,
             Simplify::Light | Simplify::Medium => 2,
             Simplify::Strong => 3,
-        }
-    }
-
-    /// Smallest spot kept, in pixels.
-    fn min_spot(self) -> usize {
-        if self == Simplify::Strong {
-            6
-        } else {
-            0
-        }
-    }
-
-    /// Matching values for other options, which go further at higher levels.
-    pub fn lone_pixels(self) -> LonePixels {
-        match self {
-            Simplify::Off | Simplify::Light => LonePixels::Dash,
-            Simplify::Medium | Simplify::Strong => LonePixels::Diagonal,
-        }
-    }
-
-    pub fn min_stroke_mm(self) -> f64 {
-        match self {
+        };
+        opts.under_ink = self != Simplify::Off;
+        opts.dither_all = more;
+        opts.min_speck = if self == Simplify::Strong { 6 } else { 0 };
+        opts.min_stroke_mm = match self {
             Simplify::Off | Simplify::Light => 0.0,
             Simplify::Medium => 2.0,
             Simplify::Strong => 3.0,
-        }
-    }
-
-    pub fn join(self) -> f64 {
-        match self {
-            Simplify::Off | Simplify::Light => 1.0,
-            Simplify::Medium | Simplify::Strong => 2.0,
-        }
+        };
+        opts.join = if more { 2.0 } else { 1.0 };
+        opts.lone_pixels = if more {
+            LonePixels::Diagonal
+        } else {
+            LonePixels::Dash
+        };
     }
 }
 
@@ -216,9 +197,12 @@ pub struct Options {
     pub stroke_mm: f64,
     /// Image pixels per art pixel; 0 = detect.
     pub scale: u32,
-    /// Trade detail for fewer strokes. This does not change `lone_pixels`,
-    /// `min_stroke_mm` and `join`: [`Simplify`] has matching values for them.
-    pub simplify: Simplify,
+    /// Widest gap, in pixels, that a hatch line runs straight across instead
+    /// of stopping and starting again. 0 = stop at every gap.
+    pub bridge: usize,
+    /// Let hatching run on under the contour, which is drawn over it. Pixels
+    /// of the contour then do not count towards a gap. Needs the ink layer.
+    pub under_ink: bool,
     /// Hatch spacing per mid-tone, darkest first (every Nth line; 0 leaves the
     /// tone blank). One value applies to all tones. `None`: 2 for the darkest
     /// mid-tone up to 4 for the lightest.
@@ -233,9 +217,15 @@ pub struct Options {
     pub pens: Option<Vec<Colour>>,
     /// Dither merging: 0 = off, 1 = gentle, 2 = normal, 3 = strong.
     pub dither_merge: u8,
+    /// Merge checkerboards between any mid-tones and the paper, not only
+    /// between the lightest mid-tone and the paper.
+    pub dither_all: bool,
     /// Areas of one tone smaller than this many pixels take the colour around
     /// them. 0 or 1 = keep everything.
     pub min_speck: usize,
+    /// Let `min_speck` also change the contour: drop its specks, and fill
+    /// small areas enclosed by it. Otherwise the contour is kept as it is.
+    pub speck_ink: bool,
     /// Ink pixels outside horizontal and vertical runs.
     pub lone_pixels: LonePixels,
     /// Hatching strokes shorter than this (mm, after joining) are left out.
@@ -265,13 +255,16 @@ impl Default for Options {
             pixel_mm: 0.6,
             stroke_mm: 0.4,
             scale: 0,
-            simplify: Simplify::Light,
+            bridge: 2,
+            under_ink: true,
             hatch: None,
             angles: None,
             cross: Vec::new(),
             pens: None,
             dither_merge: 2,
+            dither_all: false,
             min_speck: 0,
+            speck_ink: false,
             lone_pixels: LonePixels::Dash,
             min_stroke_mm: 0.0,
             join: 1.0,
@@ -346,7 +339,7 @@ pub fn convert_art(art: &Art, opts: &Options) -> Result<Conversion, String> {
         if tones >= 3 {
             grid = undither(&grid, paper - 1, paper, win, frac);
         }
-        if matches!(opts.simplify, Simplify::Medium | Simplify::Strong) {
+        if opts.dither_all {
             for tone in (1..paper.saturating_sub(1)).rev() {
                 for other in (tone + 1..=paper).rev() {
                     grid = undither(&grid, tone, other, win, frac);
@@ -355,10 +348,7 @@ pub fn convert_art(art: &Art, opts: &Options) -> Result<Conversion, String> {
         }
     }
     if opts.min_speck > 1 {
-        remove_specks(&mut grid, opts.min_speck);
-    }
-    if opts.simplify.min_spot() > 1 {
-        absorb_spots(&mut grid, opts.simplify.min_spot(), true);
+        absorb_spots(&mut grid, opts.min_speck, !opts.speck_ink);
     }
     if let Some(c) = opts.crop {
         let (h, w) = (grid.len(), grid.first().map_or(0, |r| r.len()));
@@ -896,12 +886,12 @@ pub fn hatch(mask: &Mask, every: u32, angle: Angle) -> Vec<Seg> {
 /// that hatch lines run on across them. Pixels set in `hidden` (under the
 /// contour) do not count towards a gap.
 fn bridge(mask: &Mask, angle: Angle, gap: usize, hidden: Option<&Mask>) -> Mask {
-    /// Longest bridge, hidden pixels included.
-    const LONGEST: i64 = 12;
     let mut out = mask.clone();
-    if gap == 0 {
+    if gap == 0 && hidden.is_none() {
         return out;
     }
+    // hidden pixels included
+    let longest = gap as i64 + 10;
     let (dx, dy) = match angle {
         Angle::Horizontal => (1, 0),
         Angle::Vertical => (0, 1),
@@ -914,7 +904,7 @@ fn bridge(mask: &Mask, angle: Angle, gap: usize, hidden: Option<&Mask>) -> Mask 
                 continue;
             }
             let mut visible = 0;
-            for k in 1..=LONGEST {
+            for k in 1..=longest {
                 let (u, v) = (x + dx * k, y + dy * k);
                 if is_set(mask, u, v) {
                     for j in 1..k {
@@ -942,8 +932,8 @@ fn add_mask(mask: &mut Mask, other: &Mask) {
     }
 }
 
-/// Hatch a tone in one or more directions and join the lines up. From
-/// [`Simplify::Light`] on, lines and joins may also pass under the contour.
+/// Hatch a tone in one or more directions and join the lines up, as far as
+/// `opts.bridge` and `opts.under_ink` let them leave the tone.
 fn shade_tone(
     grid: &Grid,
     level: usize,
@@ -952,11 +942,11 @@ fn shade_tone(
     opts: &Options,
 ) -> Vec<Polyline> {
     let own = tone_mask(grid, level);
-    let hidden = (opts.ink && opts.simplify != Simplify::Off).then(|| tone_mask(grid, 0));
+    let hidden = (opts.ink && opts.under_ink).then(|| tone_mask(grid, 0));
     let mut reach = own.clone();
     let mut segs = Vec::new();
     for &angle in angles {
-        let mask = bridge(&own, angle, opts.simplify.gap(), hidden.as_ref());
+        let mask = bridge(&own, angle, opts.bridge, hidden.as_ref());
         segs.extend(hatch(&mask, spacing, angle));
         add_mask(&mut reach, &mask);
     }
@@ -1386,13 +1376,8 @@ mod tests {
     #[test]
     fn simplifying_saves_strokes() {
         let strokes = |simplify: Simplify| {
-            let opts = Options {
-                simplify,
-                lone_pixels: simplify.lone_pixels(),
-                min_stroke_mm: simplify.min_stroke_mm(),
-                join: simplify.join(),
-                ..Options::default()
-            };
+            let mut opts = Options::default();
+            simplify.apply(&mut opts);
             let out = convert(&sample(), &opts).unwrap();
             out.layers.iter().map(|l| l.polylines.len()).sum::<usize>()
         };
@@ -1404,6 +1389,11 @@ mod tests {
         ]
         .map(strokes);
         assert!(counts.windows(2).all(|w| w[1] < w[0]), "{counts:?}");
+
+        // the default options are the light preset
+        let mut light = Options::default();
+        Simplify::Light.apply(&mut light);
+        assert_eq!(format!("{light:?}"), format!("{:?}", Options::default()));
     }
 
     #[test]

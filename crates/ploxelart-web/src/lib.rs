@@ -6,7 +6,7 @@
 
 use ploxelart::{
     convert_art, has_many_colours, hex, lengths, parse_colour, read_art, tile_offset, Accent,
-    Angle, Art, Colour, Crop, LonePixels, Options, Simplify, ACCENT_PEN, INK_PEN, SHADE_PEN,
+    Angle, Art, Colour, Crop, LonePixels, Options, ACCENT_PEN, INK_PEN, SHADE_PEN,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -49,10 +49,13 @@ pub struct UiOptions {
     stroke_mm: f64,
     /// One entry per mid-tone, darkest first; None for the defaults.
     tones: Option<Vec<UiTone>>,
-    /// "off", "light", "medium" or "strong".
-    simplify: String,
+    /// Widest gap that hatch lines run across, in pixels.
+    bridge: usize,
+    under_ink: bool,
     dither_merge: u8,
+    dither_all: bool,
     min_speck: usize,
+    speck_ink: bool,
     /// "dash", "diagonal" or "drop".
     lone_pixels: String,
     min_stroke_mm: f64,
@@ -147,18 +150,16 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
         pixel_mm: o.pixel_mm,
         stroke_mm: o.stroke_mm,
         scale: 0,
-        simplify: match o.simplify.as_str() {
-            "off" => Simplify::Off,
-            "medium" => Simplify::Medium,
-            "strong" => Simplify::Strong,
-            _ => Simplify::Light,
-        },
+        bridge: o.bridge.min(32),
+        under_ink: o.under_ink,
         hatch,
         angles,
         cross,
         pens,
         dither_merge: o.dither_merge.min(3),
+        dither_all: o.dither_all,
         min_speck: o.min_speck,
+        speck_ink: o.speck_ink,
         lone_pixels: match o.lone_pixels.as_str() {
             "diagonal" => LonePixels::Diagonal,
             "drop" => LonePixels::Drop,
@@ -336,9 +337,12 @@ mod tests {
             pixel_mm: 0.6,
             stroke_mm: 0.4,
             tones: None,
-            simplify: "light".into(),
+            bridge: 2,
+            under_ink: true,
             dither_merge: 2,
+            dither_all: false,
             min_speck: 0,
+            speck_ink: false,
             lone_pixels: "dash".into(),
             min_stroke_mm: 0.0,
             join: 1.0,
