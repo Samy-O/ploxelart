@@ -26,7 +26,7 @@ PloxelArt comes as a web app and as a command-line tool.
 
 Open an image, drop it on the page or paste a screenshot with Ctrl+V, then set up the contour and each tone in its own card: turn it on or off, pick the pen colour, hatch spacing and angle, crosshatch, or add an accent pass with its own pen. The plotter preview and stroke counts update as you go. Save the result as an SVG.
 
-To draw a single screen of a larger map, turn on **Game Boy frame**: drag a 160 × 144 frame over the image, or move it with the arrow keys. It snaps to the game's 8 × 8 tiles. You can also save the framed part as a clean PNG, with one pixel per art pixel.
+To draw part of a larger map, turn on **Game Boy frame** and choose its size, from 1 to 4 screens of 160 × 144 pixels each way (2 × 2 screens are 320 × 288). Drag the frame over the image, or move it with the arrow keys. It snaps to the game's 8 × 8 tiles. You can also save the framed part as a clean PNG, with one pixel per art pixel.
 
 The converter runs in your browser (compiled to WebAssembly), so images are never uploaded.
 

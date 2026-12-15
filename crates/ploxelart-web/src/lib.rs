@@ -5,8 +5,8 @@
 //! and gets the SVG and its stats back.
 
 use ploxelart::{
-    convert_art, hex, lengths, parse_colour, read_art, tile_offset, Accent, Angle, Art, Colour,
-    Crop, LonePixels, Options, ACCENT_PEN, INK_PEN, SHADE_PEN,
+    convert_art, has_many_colours, hex, lengths, parse_colour, read_art, tile_offset, Accent,
+    Angle, Art, Colour, Crop, LonePixels, Options, ACCENT_PEN, INK_PEN, SHADE_PEN,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -246,6 +246,12 @@ impl Picture {
     #[wasm_bindgen(getter)]
     pub fn recovered(&self) -> bool {
         self.art.recovered
+    }
+
+    /// The art has too many colours to keep, as blurred images do.
+    #[wasm_bindgen(getter, js_name = manyColours)]
+    pub fn many_colours(&self) -> bool {
+        has_many_colours(&self.art.image)
     }
 
     /// The art pixels as RGBA bytes, for a canvas.

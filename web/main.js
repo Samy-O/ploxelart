@@ -40,6 +40,8 @@ const DEFAULTS = {
 // A Game Boy screen, in pixels, and the size of its tiles.
 const SCREEN = { width: 160, height: 144 };
 const TILE = 8;
+// Below this many image pixels per art pixel, recovered art may have mistakes.
+const GOOD_SCALE = 3;
 
 // The open image: its name, the converter's picture of it, and the scale
 // setting its art pixels were read with.
@@ -146,7 +148,7 @@ function readOptions() {
     inkStrokeMm: num("ink-stroke-mm", 0.4, { allowZero: false }),
     shade: toneOverrides ? toneOverrides.some((t) => t.spacing > 0) : true,
     accent: readAccent(),
-    crop: frameOn() ? { ...frame, ...SCREEN } : null,
+    crop: frameOn() ? { ...frame, ...frameSize() } : null,
   };
 }
 
@@ -236,6 +238,29 @@ function buildToneControls(midTones) {
 // ---------------------------------------------------------------- Game Boy frame
 
 const frameOn = () => $("frame-on").checked;
+
+// Size of the frame in art pixels: 1 to 4 Game Boy screens each way.
+const frameSize = () => ({
+  width: SCREEN.width * Number($("frame-across").value || 1),
+  height: SCREEN.height * Number($("frame-down").value || 1),
+});
+
+// Offer only the sizes that fit in the image, and fall back to the largest.
+function limitScreens(id, available) {
+  const group = $(id);
+  for (const radio of group.querySelectorAll("wa-radio")) radio.disabled = Number(radio.value) > available;
+  if (Number(group.value) > available) group.value = String(Math.max(1, available));
+}
+
+function frameHint() {
+  const { width, height } = source;
+  if ($("frame-on").disabled) {
+    return `Needs at least 160 × 144 pixels of art. This image has ${width} × ${height}.`;
+  }
+  if (!frameOn()) return "Draw only part of the image, in Game Boy screens of 160 × 144 pixels.";
+  const size = frameSize();
+  return `${size.width} × ${size.height} of the image's ${width} × ${height} pixels. Drag the frame to choose the part.`;
+}
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 // Nearest allowed position: inside the art, and on the tile grid when snapping.
@@ -248,15 +273,16 @@ function snapTo(v, max, offset) {
 
 function moveFrame(x, y) {
   const { width, height, tiles } = source;
+  const size = frameSize();
   frame = {
-    x: snapTo(x, width - SCREEN.width, tiles[0]),
-    y: snapTo(y, height - SCREEN.height, tiles[1]),
+    x: snapTo(x, width - size.width, tiles[0]),
+    y: snapTo(y, height - size.height, tiles[1]),
   };
   Object.assign($("frame").style, {
     left: `${(frame.x / width) * 100}%`,
     top: `${(frame.y / height) * 100}%`,
-    width: `${(SCREEN.width / width) * 100}%`,
-    height: `${(SCREEN.height / height) * 100}%`,
+    width: `${(size.width / width) * 100}%`,
+    height: `${(size.height / height) * 100}%`,
   });
 }
 
@@ -264,7 +290,7 @@ function moveFrame(x, y) {
 async function showBitmap() {
   const { canvas } = source;
   const { x, y } = frameOn() ? frame : { x: 0, y: 0 };
-  const { width, height } = frameOn() ? SCREEN : canvas;
+  const { width, height } = frameOn() ? frameSize() : canvas;
   const part = Object.assign(document.createElement("canvas"), { width, height });
   part.getContext("2d").drawImage(canvas, -x, -y);
   const blob = await new Promise((done) => part.toBlob(done, "image/png"));
@@ -281,7 +307,7 @@ function showView(view) {
   $("plot-only").hidden = view !== "plot";
   $("framing").hidden = view !== "frame";
   if (!source) return;
-  const { width, height } = frameOn() && view !== "frame" ? SCREEN : source;
+  const { width, height } = frameOn() && view !== "frame" ? frameSize() : source;
   $("stage").style.setProperty("--art-ratio", `${width} / ${height}`);
 }
 
@@ -289,6 +315,7 @@ function showView(view) {
 function syncFrame() {
   const on = frameOn();
   syncCard($("camera"), on);
+  $("frame-hint").textContent = frameHint();
   $("view-frame").hidden = !on;
   if (on) moveFrame(frame.x, frame.y);
   if (on) showView("frame");
@@ -313,11 +340,40 @@ function readPicture(scale) {
   const fits = width >= SCREEN.width && height >= SCREEN.height;
   $("frame-on").disabled = !fits;
   if (!fits) $("frame-on").checked = false;
-  $("frame-hint").textContent = fits
-    ? "Draw only one screen of 160 × 144 pixels. Drag the frame to choose it."
-    : `Needs at least 160 × 144 pixels of art. This image has ${width} × ${height}.`;
-  frame = { x: (width - SCREEN.width) / 2, y: (height - SCREEN.height) / 2 };
+  limitScreens("frame-across", Math.floor(width / SCREEN.width));
+  limitScreens("frame-down", Math.floor(height / SCREEN.height));
+  const size = frameSize();
+  frame = { x: (width - size.width) / 2, y: (height - size.height) / 2 };
+  rememberMiddle();
+  showNotice(captureAdvice(picture));
   syncFrame();
+}
+
+function captureAdvice({ recovered, scale, manyColours }) {
+  const zoom = `zoom in until each pixel of the art covers at least ${GOOD_SCALE} pixels of your screen, then take it again.`;
+  if (recovered && scale < GOOD_SCALE - 0.05) {
+    return `Each pixel of the art covers only ${scale.toFixed(2)} pixels here, so some may be wrong. For a better screenshot, ${zoom}`;
+  }
+  if (!recovered && manyColours) {
+    return `This image has many colours, so they are grouped by brightness. If it is a screenshot of pixel art, ${zoom}`;
+  }
+  return "";
+}
+
+function showNotice(text) {
+  $("notice-text").textContent = text;
+  $("notice").hidden = !text;
+}
+
+// Keep the middle of the frame in place when its size changes.
+function resizeFrame() {
+  if (!source) return;
+  const { width, height } = frameSize();
+  const middle = source.frameMiddle;
+  moveFrame(middle.x - width / 2, middle.y - height / 2);
+  $("frame-hint").textContent = frameHint();
+  showView("frame");
+  showBitmap();
 }
 
 function artPoint(event) {
@@ -337,7 +393,7 @@ $("framing").addEventListener("pointerdown", (event) => {
   const inside = event.target === $("frame");
   grip = inside
     ? { x: p.x - frame.x, y: p.y - frame.y }
-    : { x: SCREEN.width / 2, y: SCREEN.height / 2 };
+    : { x: frameSize().width / 2, y: frameSize().height / 2 };
   $("framing").setPointerCapture(event.pointerId);
   if (!inside) moveFrame(p.x - grip.x, p.y - grip.y);
 });
@@ -362,7 +418,13 @@ $("frame").addEventListener("keydown", (event) => {
   frameMoved();
 });
 
+function rememberMiddle() {
+  const { width, height } = frameSize();
+  source.frameMiddle = { x: frame.x + width / 2, y: frame.y + height / 2 };
+}
+
 function frameMoved() {
+  rememberMiddle();
   showBitmap();
   scheduleRefresh();
 }
@@ -517,9 +579,9 @@ function saveSvg() {
   if (result) download(new Blob([result.svg], { type: "image/svg+xml" }), "svg");
 }
 
-// The framed Game Boy screen, one pixel per art pixel.
+// The framed part, one pixel per art pixel.
 function savePhoto() {
-  const part = Object.assign(document.createElement("canvas"), SCREEN);
+  const part = Object.assign(document.createElement("canvas"), frameSize());
   part.getContext("2d").drawImage(source.canvas, -frame.x, -frame.y);
   part.toBlob((blob) => download(blob, "png"), "image/png");
 }
@@ -553,6 +615,7 @@ $("save").addEventListener("click", saveSvg);
 $("save-photo").addEventListener("click", savePhoto);
 
 $("frame-on").addEventListener("change", () => source && syncFrame());
+for (const id of ["frame-across", "frame-down"]) $(id).addEventListener("change", resizeFrame);
 $("frame-snap").addEventListener("change", () => {
   if (!source) return;
   moveFrame(frame.x, frame.y);

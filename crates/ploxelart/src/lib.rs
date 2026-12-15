@@ -436,9 +436,9 @@ pub fn read_art(img: &DynamicImage, scale: u32) -> Art {
     }
 }
 
-/// Whether an image is not pixel-exact art: it has blended colours, or no
-/// detail as small as one pixel.
-fn looks_resized(img: &RgbImage) -> bool {
+/// Whether an image has more colours than are kept, so that they would be
+/// grouped by brightness instead.
+pub fn has_many_colours(img: &RgbImage) -> bool {
     let mut colours: HashSet<Colour> = HashSet::new();
     for p in img.pixels() {
         colours.insert(p.0);
@@ -447,7 +447,13 @@ fn looks_resized(img: &RgbImage) -> bool {
         }
     }
     let mut colours: Vec<Colour> = colours.into_iter().collect();
-    if cluster_colours(&mut colours).len() > MAX_COLOURS {
+    cluster_colours(&mut colours).len() > MAX_COLOURS
+}
+
+/// Whether an image is not pixel-exact art: it has blended colours, or no
+/// detail as small as one pixel.
+fn looks_resized(img: &RgbImage) -> bool {
+    if has_many_colours(img) {
         return true;
     }
     let (w, h) = img.dimensions();
@@ -1383,6 +1389,7 @@ mod tests {
     #[test]
     fn leaves_other_images_alone() {
         assert!(!read_art(&sample(), 0).recovered);
+        assert!(!has_many_colours(&sample().to_rgb8()));
         let photo = RgbImage::from_fn(300, 200, |x, y| {
             let v =
                 |k: f64| (127.0 + 120.0 * ((x as f64 / k).sin() * (y as f64 / 17.0).cos())) as u8;
@@ -1390,6 +1397,7 @@ mod tests {
         });
         let art = read_art(&DynamicImage::ImageRgb8(photo), 0);
         assert_eq!((art.image.dimensions(), art.recovered), ((300, 200), false));
+        assert!(has_many_colours(&art.image));
     }
 
     #[test]

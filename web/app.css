@@ -194,6 +194,9 @@ body {
   /* darkens everything outside the frame */
   box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.5);
 }
+#camera wa-radio {
+  --wa-form-control-padding-inline: 0.7em;
+}
 .frame:active {
   cursor: grabbing;
 }
