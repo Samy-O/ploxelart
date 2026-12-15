@@ -44,6 +44,43 @@
         </wa-button>
       </div>
 
+      <wa-callout id="notice" variant="warning" size="s" hidden>
+        <wa-icon slot="icon" name="circle-exclamation"></wa-icon>
+        <span id="notice-text"></span>
+      </wa-callout>
+
+      <section id="camera" class="layer-card wa-stack wa-gap-s card-off">
+        <div class="card-head wa-split">
+          <span class="wa-cluster wa-gap-xs wa-align-items-center">
+            <wa-icon name="camera"></wa-icon>
+            <strong>Game Boy frame</strong>
+          </span>
+          <wa-switch id="frame-on" size="s" disabled aria-label="Draw only the framed part of the image"></wa-switch>
+        </div>
+        <span id="frame-hint" class="wa-body-xs wa-color-text-quiet"></span>
+        <div class="card-body wa-stack wa-gap-s" hidden>
+          <div class="wa-split">
+            <wa-radio-group id="frame-across" label="Screens across" orientation="horizontal" size="s" value="1">
+              <wa-radio appearance="button" value="1">1</wa-radio>
+              <wa-radio appearance="button" value="2">2</wa-radio>
+              <wa-radio appearance="button" value="3">3</wa-radio>
+              <wa-radio appearance="button" value="4">4</wa-radio>
+            </wa-radio-group>
+            <wa-radio-group id="frame-down" label="Screens down" orientation="horizontal" size="s" value="1">
+              <wa-radio appearance="button" value="1">1</wa-radio>
+              <wa-radio appearance="button" value="2">2</wa-radio>
+              <wa-radio appearance="button" value="3">3</wa-radio>
+              <wa-radio appearance="button" value="4">4</wa-radio>
+            </wa-radio-group>
+          </div>
+          <wa-switch id="frame-snap" size="s" checked>Snap to the game's tiles</wa-switch>
+          <wa-button id="save-photo" appearance="outlined" size="s">
+            <wa-icon slot="start" name="floppy-disk"></wa-icon>
+            Save as PNG
+          </wa-button>
+        </div>
+      </section>
+
       <section id="contour" class="layer-card wa-stack wa-gap-s">
         <div class="card-head wa-split">
           <span class="wa-cluster wa-gap-xs wa-align-items-center">
@@ -95,7 +132,7 @@
           </wa-number-input>
           <wa-slider id="join" class="opt" label="Pen-down joins" min="0" max="3" step="0.25" value="1" with-tooltip disabled
                      hint="How far apart lines can be and still be drawn without lifting the pen. 0 always lifts."></wa-slider>
-          <wa-number-input id="scale" class="opt" label="Image scale" hint="Image pixels per art pixel. 0 detects it."
+          <wa-number-input id="scale" class="opt" label="Image scale" hint="Image pixels per art pixel. 0 detects it and recovers resized images. 1 uses the image as it is."
                            value="0" min="0" max="16" step="1" disabled>
             <span slot="end" class="unit">×</span>
           </wa-number-input>
@@ -140,7 +177,7 @@
       <div id="empty" class="empty wa-stack wa-gap-m wa-align-items-center">
         <wa-icon name="file-import" class="empty-icon"></wa-icon>
         <h2 class="wa-heading-m">Open a pixel-art image</h2>
-        <p class="wa-body-s wa-color-text-quiet">PNG, GIF, BMP, JPEG or WebP. You can also drop a file on the window. It stays on your computer: nothing is uploaded.</p>
+        <p class="wa-body-s wa-color-text-quiet">PNG, GIF, BMP, JPEG or WebP. You can also drop a file on the window, or paste a screenshot with Ctrl+V: zoom in first, until each pixel of the art covers at least 3 pixels of your screen. It stays on your computer: nothing is uploaded.</p>
         <wa-button id="open-empty" variant="brand">
           <wa-icon slot="start" name="folder-open"></wa-icon>
           Open image
@@ -156,6 +193,7 @@
           <wa-radio appearance="button" value="compare"><wa-icon slot="start" name="arrows-left-right"></wa-icon>Compare</wa-radio>
           <wa-radio appearance="button" value="bitmap"><wa-icon slot="start" name="image"></wa-icon>Bitmap</wa-radio>
           <wa-radio appearance="button" value="plot"><wa-icon slot="start" name="pen-nib"></wa-icon>Plot</wa-radio>
+          <wa-radio id="view-frame" appearance="button" value="frame" hidden><wa-icon slot="start" name="camera"></wa-icon>Frame</wa-radio>
         </wa-radio-group>
 
         <div class="stage-fit">
@@ -166,6 +204,10 @@
             </wa-comparison>
             <img id="bitmap-only" class="bitmap" alt="Original bitmap" hidden>
             <div id="plot-only" class="paper plot" hidden></div>
+            <div id="framing" class="framing" hidden>
+              <canvas id="art"></canvas>
+              <div id="frame" class="frame" tabindex="0" role="group" aria-label="Game Boy frame: drag it, or move it with the arrow keys"></div>
+            </div>
           </div>
         </div>
       </div>

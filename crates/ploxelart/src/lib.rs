@@ -15,6 +15,11 @@
 //!   (pixel art's own outlines become clean lines, not boxes).
 //!
 //! The lightest colour is the paper and is not drawn.
+//!
+//! Images do not have to be pixel-exact: [`read_art`] undoes whole-number
+//! upscales, and recovers the pixels of resized ones (see [`recover`]).
+
+pub mod recover;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -135,6 +140,15 @@ impl Accent {
     }
 }
 
+/// Part of the art to draw, in art pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Crop {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
 /// Conversion settings. The defaults reproduce the original PloxelArt look.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -179,6 +193,9 @@ pub struct Options {
     pub shade: bool,
     /// Accent passes, drawn in their own layer. Empty: no accent layer.
     pub accent: Vec<Accent>,
+    /// Draw only this part. Tones are still those of the whole image, so
+    /// several crops of one image match. `None`: everything.
+    pub crop: Option<Crop>,
 }
 
 impl Default for Options {
@@ -201,6 +218,7 @@ impl Default for Options {
             ink_stroke_mm: None,
             shade: true,
             accent: Vec::new(),
+            crop: None,
         }
     }
 }
@@ -246,7 +264,12 @@ pub struct Conversion {
 
 /// Convert a bitmap into a plotter drawing.
 pub fn convert(img: &DynamicImage, opts: &Options) -> Result<Conversion, String> {
-    let (mut grid, tones, palette) = tone_grid(img, opts.scale, 8, 4);
+    convert_art(&read_art(img, opts.scale), opts)
+}
+
+/// Like [`convert`], for art read before; `opts.scale` is not used.
+pub fn convert_art(art: &Art, opts: &Options) -> Result<Conversion, String> {
+    let (mut grid, tones, palette) = tone_grid(&art.image, MAX_COLOURS, 4);
     let styles = tone_styles(tones, &palette, opts)?;
     let mids = tones.saturating_sub(2);
     if let Some(a) = opts.accent.iter().find(|a| a.tone == 0 || a.tone > mids) {
@@ -264,6 +287,22 @@ pub fn convert(img: &DynamicImage, opts: &Options) -> Result<Conversion, String>
     }
     if opts.min_speck > 1 {
         remove_specks(&mut grid, opts.min_speck);
+    }
+    if let Some(c) = opts.crop {
+        let (h, w) = (grid.len(), grid.first().map_or(0, |r| r.len()));
+        let fits = |start: usize, len: usize, max: usize| {
+            len > 0 && start.checked_add(len).is_some_and(|end| end <= max)
+        };
+        if !fits(c.x, c.width, w) || !fits(c.y, c.height, h) {
+            return Err(format!(
+                "crop {},{} {} x {} does not fit: the art is {w} x {h} pixels",
+                c.x, c.y, c.width, c.height
+            ));
+        }
+        grid = grid[c.y..c.y + c.height]
+            .iter()
+            .map(|row| row[c.x..c.x + c.width].to_vec())
+            .collect();
     }
 
     let mut layers = plot_layers(&grid, &styles, opts);
@@ -352,44 +391,126 @@ pub fn detect_scale(img: &RgbImage) -> u32 {
     g.max(1)
 }
 
-/// Return (grid, tones, palette). Images with 2..=max_colours distinct colours
-/// (after merging near-identical ones) keep them, ranked by brightness; others
-/// are quantized into `levels` brightness bands. The palette holds the most
-/// common colour of each tone.
-pub fn tone_grid(
-    img: &DynamicImage,
-    scale: u32,
-    max_colours: usize,
-    levels: usize,
-) -> (Grid, usize, Vec<[u8; 3]>) {
-    let mut rgb = flatten(img);
+/// Images with at most this many distinct colours keep them all.
+const MAX_COLOURS: usize = 8;
+
+/// A bitmap reduced to one pixel per art pixel.
+#[derive(Clone, Debug)]
+pub struct Art {
+    pub image: RgbImage,
+    /// Image pixels per art pixel.
+    pub scale: f64,
+    /// The image was resized or blurred, and its pixels had to be recovered.
+    pub recovered: bool,
+}
+
+/// Find the art pixels of a bitmap. `scale` is the number of image pixels per
+/// art pixel; 0 detects it, and also recovers resized images.
+pub fn read_art(img: &DynamicImage, scale: u32) -> Art {
+    let rgb = flatten(img);
     let s = if scale == 0 {
         detect_scale(&rgb)
     } else {
-        scale
+        scale.min(rgb.width()).min(rgb.height()).max(1)
     };
-    if s > 1 {
-        let small = RgbImage::from_fn(rgb.width() / s, rgb.height() / s, |x, y| {
+    if scale == 0 && s == 1 && looks_resized(&rgb) {
+        if let Some(r) = recover::recover(&rgb) {
+            return Art {
+                image: r.image,
+                scale: r.pitch,
+                recovered: true,
+            };
+        }
+    }
+    let image = if s > 1 {
+        RgbImage::from_fn(rgb.width() / s, rgb.height() / s, |x, y| {
             *rgb.get_pixel(x * s + s / 2, y * s + s / 2)
-        });
-        rgb = small;
+        })
+    } else {
+        rgb
+    };
+    Art {
+        image,
+        scale: s as f64,
+        recovered: false,
     }
+}
 
-    let mut counts: HashMap<[u8; 3], usize> = HashMap::new();
-    for p in rgb.pixels() {
-        *counts.entry(p.0).or_default() += 1;
+/// Whether an image has more colours than are kept, so that they would be
+/// grouped by brightness instead.
+pub fn has_many_colours(img: &RgbImage) -> bool {
+    let mut colours: HashSet<Colour> = HashSet::new();
+    for p in img.pixels() {
+        colours.insert(p.0);
+        if colours.len() > 4096 {
+            return true;
+        }
     }
-    let mut colours: Vec<[u8; 3]> = counts
-        .keys()
-        .copied()
-        .collect::<HashSet<_>>()
-        .into_iter()
+    let mut colours: Vec<Colour> = colours.into_iter().collect();
+    cluster_colours(&mut colours).len() > MAX_COLOURS
+}
+
+/// Whether an image is not pixel-exact art: it has blended colours, or no
+/// detail as small as one pixel.
+fn looks_resized(img: &RgbImage) -> bool {
+    if has_many_colours(img) {
+        return true;
+    }
+    let (w, h) = img.dimensions();
+    let at = |x, y| img.get_pixel(x, y);
+    let single_x = |x, y| at(x, y) != at(x - 1, y) && at(x, y) != at(x + 1, y);
+    let single_y = |x, y| at(x, y) != at(x, y - 1) && at(x, y) != at(x, y + 1);
+    !((0..h).any(|y| (1..w.saturating_sub(1)).any(|x| single_x(x, y)))
+        || (0..w).any(|x| (1..h.saturating_sub(1)).any(|y| single_y(x, y))))
+}
+
+/// Where the game's 8 x 8 tiles start, as (x, y) below 8: the offset at which
+/// the art is made of the fewest different tiles.
+pub fn tile_offset(art: &RgbImage) -> (usize, usize) {
+    const TILE: usize = 8;
+    let (w, h) = (art.width() as usize, art.height() as usize);
+    if w < TILE * 3 || h < TILE * 3 || w * h > 1 << 21 {
+        return (0, 0);
+    }
+    let pixels: Vec<u64> = art
+        .pixels()
+        .map(|p| u64::from_be_bytes([0, 0, 0, 0, 1, p.0[0], p.0[1], p.0[2]]))
         .collect();
+    // Hash every 8 x 1 strip once, then combine strips into tiles.
+    let mix = |a: u64, b: u64| (a.rotate_left(5) ^ b).wrapping_mul(0x517c_c1b7_2722_0a95);
+    let strips: Vec<u64> = (0..w * h)
+        .map(|i| {
+            let end = (i + TILE).min(w * h);
+            pixels[i..end].iter().fold(0, |a, &b| mix(a, b))
+        })
+        .collect();
+    let mut best = (f64::INFINITY, (0, 0));
+    for oy in 0..TILE {
+        for ox in 0..TILE {
+            let mut tiles = HashSet::new();
+            let mut n = 0;
+            for y in (oy..=h - TILE).step_by(TILE) {
+                for x in (ox..=w - TILE).step_by(TILE) {
+                    tiles.insert((0..TILE).fold(0, |a, r| mix(a, strips[(y + r) * w + x])));
+                    n += 1;
+                }
+            }
+            let share = tiles.len() as f64 / n as f64;
+            if share < best.0 {
+                best = (share, (ox, oy));
+            }
+        }
+    }
+    best.1
+}
+
+/// Sort colours by brightness and group near-identical ones (rips often have
+/// two almost equal whites).
+fn cluster_colours(colours: &mut [Colour]) -> Vec<Vec<Colour>> {
     colours.sort_by(|a, b| luminance(*a).total_cmp(&luminance(*b)).then(a.cmp(b)));
-    // Cluster near-identical colours (rips often have two almost equal whites).
-    let mut clusters: Vec<Vec<[u8; 3]>> = Vec::new();
+    let mut clusters: Vec<Vec<Colour>> = Vec::new();
     for c in colours.iter().copied() {
-        let near = |o: &[u8; 3]| {
+        let near = |o: &Colour| {
             c.iter()
                 .zip(o)
                 .map(|(a, b)| a.abs_diff(*b) as u32)
@@ -401,6 +522,20 @@ pub fn tone_grid(
             None => clusters.push(vec![c]),
         }
     }
+    clusters
+}
+
+/// Return (grid, tones, palette). Images with 2..=max_colours distinct colours
+/// (after merging near-identical ones) keep them, ranked by brightness; others
+/// are quantized into `levels` brightness bands. The palette holds the most
+/// common colour of each tone.
+pub fn tone_grid(rgb: &RgbImage, max_colours: usize, levels: usize) -> (Grid, usize, Vec<[u8; 3]>) {
+    let mut counts: HashMap<[u8; 3], usize> = HashMap::new();
+    for p in rgb.pixels() {
+        *counts.entry(p.0).or_default() += 1;
+    }
+    let mut colours: Vec<[u8; 3]> = counts.keys().copied().collect();
+    let clusters = cluster_colours(&mut colours);
 
     let mut level: HashMap<[u8; 3], usize> = HashMap::new();
     let tones;
@@ -1116,7 +1251,9 @@ mod tests {
         });
         let big = RgbImage::from_fn(12, 9, |x, y| *small.get_pixel(x / 3, y / 3));
         assert_eq!(detect_scale(&big), 3);
-        let (grid, tones, palette) = tone_grid(&DynamicImage::ImageRgb8(big), 0, 8, 4);
+        let art = read_art(&DynamicImage::ImageRgb8(big), 0);
+        assert_eq!((art.scale, art.recovered), (3.0, false));
+        let (grid, tones, palette) = tone_grid(&art.image, 8, 4);
         assert_eq!((grid.len(), grid[0].len(), tones), (3, 4, 2));
         assert_eq!(palette, vec![[0, 0, 0], [255, 255, 255]]);
     }
@@ -1204,5 +1341,92 @@ mod tests {
                 .iter()
                 .all(|pl| polyline_length(pl) * 0.6 >= 1.0));
         }
+    }
+
+    /// A 160 x 144 piece of the sample, resized as a browser or a screenshot
+    /// would, saved as JPEG, and cut off mid-pixel.
+    fn resized(zoom: f64, filter: image::imageops::FilterType) -> (RgbImage, DynamicImage) {
+        use image::imageops::{crop_imm, resize};
+        let art = crop_imm(&sample().to_rgb8(), 40, 56, 160, 144).to_image();
+        let size = |n: f64| (n * zoom).round() as u32;
+        let big = resize(&art, size(160.0), size(144.0), filter);
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        big.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+        let big = image::load_from_memory(jpeg.get_ref()).unwrap();
+        (art, big.crop_imm(5, 7, big.width() - 9, big.height() - 12))
+    }
+
+    #[test]
+    fn recovers_resized_images() {
+        use image::imageops::FilterType::{CatmullRom, Lanczos3, Nearest};
+        for zoom in [2.8, 3.61, 4.0, 5.4] {
+            for filter in [Nearest, CatmullRom, Lanczos3] {
+                let (art, big) = resized(zoom, filter);
+                let got = read_art(&big, 0);
+                assert!(got.recovered, "{zoom} {filter:?}");
+                assert!((got.scale - zoom).abs() < 0.02, "{zoom}: {}", got.scale);
+                let (grid, tones, _) = tone_grid(&got.image, 8, 4);
+                assert_eq!(tones, 4);
+                // the same tones as the original, up to the pixels cut off
+                let (want, _, _) = tone_grid(&art, 8, 4);
+                let (w, h) = (grid[0].len(), grid.len());
+                let wrong = (0..4)
+                    .flat_map(|dy| (0..4).map(move |dx| (dx, dy)))
+                    .filter(|(dx, dy)| dx + w <= 160 && dy + h <= 144)
+                    .map(|(dx, dy)| {
+                        (0..h)
+                            .flat_map(|y| (0..w).map(move |x| (x, y)))
+                            .filter(|&(x, y)| grid[y][x] != want[y + dy][x + dx])
+                            .count()
+                    })
+                    .min()
+                    .unwrap();
+                assert!(wrong * 100 < w * h, "{zoom} {filter:?}: {wrong} wrong");
+            }
+        }
+    }
+
+    #[test]
+    fn leaves_other_images_alone() {
+        assert!(!read_art(&sample(), 0).recovered);
+        assert!(!has_many_colours(&sample().to_rgb8()));
+        let photo = RgbImage::from_fn(300, 200, |x, y| {
+            let v =
+                |k: f64| (127.0 + 120.0 * ((x as f64 / k).sin() * (y as f64 / 17.0).cos())) as u8;
+            Rgb([v(23.0), v(31.0), v(11.0)])
+        });
+        let art = read_art(&DynamicImage::ImageRgb8(photo), 0);
+        assert_eq!((art.image.dimensions(), art.recovered), ((300, 200), false));
+        assert!(has_many_colours(&art.image));
+    }
+
+    #[test]
+    fn tiles_are_found() {
+        let town = sample().to_rgb8();
+        assert_eq!(tile_offset(&town), (0, 0));
+        let cut = image::imageops::crop_imm(&town, 3, 6, 300, 270).to_image();
+        assert_eq!(tile_offset(&cut), (5, 2));
+    }
+
+    #[test]
+    fn crop_draws_one_part() {
+        let crop = |x, y, width, height| Options {
+            crop: Some(Crop {
+                x,
+                y,
+                width,
+                height,
+            }),
+            ..Options::default()
+        };
+        let out = convert(&sample(), &crop(16, 8, 160, 144)).unwrap();
+        assert_eq!((out.width, out.height, out.tones), (160, 144, 4));
+        let whole = convert(&sample(), &crop(0, 0, 320, 288)).unwrap();
+        assert_eq!(
+            whole.svg,
+            convert(&sample(), &Options::default()).unwrap().svg
+        );
+        assert!(convert(&sample(), &crop(200, 0, 160, 144)).is_err());
+        assert!(convert(&sample(), &crop(0, 0, 0, 1)).is_err());
     }
 }
