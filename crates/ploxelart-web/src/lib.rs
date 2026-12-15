@@ -6,7 +6,7 @@
 
 use ploxelart::{
     convert_art, has_many_colours, hex, lengths, parse_colour, read_art, tile_offset, Accent,
-    Angle, Art, Colour, Crop, LonePixels, Options, ACCENT_PEN, INK_PEN, SHADE_PEN,
+    Angle, Art, Colour, Crop, LonePixels, Options, Simplify, ACCENT_PEN, INK_PEN, SHADE_PEN,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -49,6 +49,8 @@ pub struct UiOptions {
     stroke_mm: f64,
     /// One entry per mid-tone, darkest first; None for the defaults.
     tones: Option<Vec<UiTone>>,
+    /// "off", "light", "medium" or "strong".
+    simplify: String,
     dither_merge: u8,
     min_speck: usize,
     /// "dash", "diagonal" or "drop".
@@ -145,6 +147,12 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
         pixel_mm: o.pixel_mm,
         stroke_mm: o.stroke_mm,
         scale: 0,
+        simplify: match o.simplify.as_str() {
+            "off" => Simplify::Off,
+            "medium" => Simplify::Medium,
+            "strong" => Simplify::Strong,
+            _ => Simplify::Light,
+        },
         hatch,
         angles,
         cross,
@@ -328,6 +336,7 @@ mod tests {
             pixel_mm: 0.6,
             stroke_mm: 0.4,
             tones: None,
+            simplify: "light".into(),
             dither_merge: 2,
             min_speck: 0,
             lone_pixels: "dash".into(),

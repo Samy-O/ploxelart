@@ -12,11 +12,12 @@ Tracing pixel art the usual way, with outline or centreline tracing, or a hatch 
 - **Shade layer:** each mid-tone gets hatching clipped to its pixels, denser for darker tones, drawn by default in the tone's own colour. Each tone has its own angle (0°, 45°, 90° or 135°, which follow the pixel grid) and can be crosshatched.
 - **Dither merging:** checkerboard dithering between the lightest mid-tone and the paper is merged into a flat area first, so it plots as even hatching instead of thousands of dots.
 - **Fewer pen lifts:** strokes are ordered nearest-first, and neighbouring hatch lines are joined without lifting the pen when the join stays inside the same tone.
+- **Simplify:** hatch lines run straight across tiny gaps, and under the contour that covers them. This about halves the number of strokes on detailed maps and looks almost the same. Higher levels go further, for large maps.
 - **Accent layer (optional):** an extra hatching pass over chosen tones, in a layer of its own. Plot it with the same pen to darken dense areas, or with a second colour.
 - **Cleanup:** tiny isolated specks can be absorbed into their surroundings, and very short hatch strokes dropped.
 - **Paper:** the lightest colour is not drawn.
 
-The sample above (320 × 288 pixels) plots as about 3,000 strokes, 15 m of line, at 192 × 173 mm.
+The sample above (320 × 288 pixels) plots as about 1,600 strokes, 17 m of line, at 192 × 173 mm.
 
 PloxelArt comes as a web app and as a command-line tool.
 
@@ -24,7 +25,7 @@ PloxelArt comes as a web app and as a command-line tool.
 
 **[samy-o.github.io/ploxelart](https://samy-o.github.io/ploxelart/)**
 
-Open an image, drop it on the page or paste a screenshot with Ctrl+V, then set up the contour and each tone in its own card: turn it on or off, pick the pen colour, hatch spacing and angle, crosshatch, or add an accent pass with its own pen. The plotter preview and stroke counts update as you go. Save the result as an SVG.
+Open an image, drop it on the page or paste a screenshot with Ctrl+V, then set up the contour and each tone in its own card: turn it on or off, pick the pen colour, hatch spacing and angle, crosshatch, or add an accent pass with its own pen. **Simplify** trades detail for fewer strokes: *Light* is the default, *Medium* suits large maps, *Strong* loses small patterns, and *Off* keeps every pixel. The plotter preview and stroke counts update as you go. Save the result as an SVG.
 
 To draw part of a larger map, turn on **Game Boy frame** and choose its size, from 1 to 4 screens of 160 × 144 pixels each way (2 × 2 screens are 320 × 288). Drag the frame over the image, or move it with the arrow keys. It snaps to the game's 8 × 8 tiles. You can also save the framed part as a clean PNG, with one pixel per art pixel.
 
@@ -49,6 +50,7 @@ cargo run --release -p ploxelart -- examples/sample_town.png
 |---|---|---|
 | `output` | input name + `.svg` | SVG file to write |
 | `--pixel-mm` | `0.6` | size of one art pixel on paper. A 160×144 screen at 0.6 mm is 96 × 86 mm |
+| `--simplify` | `light` | trade detail for fewer strokes. `off`: hatching stops at every pixel of another colour. `light`: hatch lines run across gaps of up to 2 pixels, and under the ink. `medium`: also merges checkerboards between any tones, joins diagonal ink pixels and drops hatch strokes under 2 mm. `strong`: bridges 3 pixels, absorbs spots under 6 pixels and drops hatch strokes under 3 mm |
 | `--hatch` | `2,4` for 4 tones | hatch spacing per mid-tone, darkest first, in pixels (1 = densest). `0` leaves a tone blank, e.g. `--hatch 2,0`. One value applies to every tone |
 | `--angle` | `135` | hatch angle per mid-tone, in degrees: `0`, `45`, `90` or `135`, e.g. `--angle 135,45`. One value applies to every tone |
 | `--cross` | none | mid-tones to crosshatch, numbered from 1 (darkest), e.g. `--cross 1` |
@@ -60,10 +62,10 @@ cargo run --release -p ploxelart -- examples/sample_town.png
 | `--accent-pen` | `#c2410c` | accent pen colour per accent tone |
 | `--ink-pen` | `#000000` | contour pen colour |
 | `--ink-stroke-mm` | `--stroke-mm` | contour pen width written into the SVG (display only) |
-| `--lone-pixels` | `dash` | isolated ink pixels and corner-touching pixels: `dash` (short stroke), `diagonal` (join corner-touching pixels with diagonal lines) or `drop` |
+| `--lone-pixels` | `dash`, or `diagonal` from `--simplify medium` | isolated ink pixels and corner-touching pixels: `dash` (short stroke), `diagonal` (join corner-touching pixels with diagonal lines) or `drop` |
 | `--min-speck` | `0` | areas smaller than this many pixels take the colour around them. `0` keeps everything |
-| `--min-stroke-mm` | `0` | drop hatch strokes shorter than this. Ink is never dropped |
-| `--join` | `1` | how far the pen may travel down between strokes, as a multiple of the hatch spacing. `0` lifts the pen between every stroke |
+| `--min-stroke-mm` | `0`, `2` or `3`, by `--simplify` level | drop hatch strokes shorter than this. Ink is never dropped |
+| `--join` | `1`, or `2` from `--simplify medium` | how far the pen may travel down between strokes, as a multiple of the hatch spacing. `0` lifts the pen between every stroke |
 | `--no-ink`, `--no-shade` | | leave out a layer |
 | `--scale` | auto | image pixels per art pixel. Upscaled screenshots (2×, 3×, …) are detected and reduced to 1:1, and resized images are recovered. `1` uses the image as it is |
 | `--crop` | everything | draw only this part, in art pixels: `X,Y,WIDTH,HEIGHT`, e.g. `--crop 16,8,160,144` |

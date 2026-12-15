@@ -24,6 +24,7 @@ const ANGLES = [
 ];
 // Values the controls start with (and return to on Reset).
 const DEFAULTS = {
+  simplify: "light",
   "layer-ink": true,
   "ink-pen": "#000000",
   "ink-stroke-mm": "0.4",
@@ -35,6 +36,14 @@ const DEFAULTS = {
   join: 1,
   scale: "0",
   "stroke-mm": "0.4",
+};
+
+// Simplify levels, with the settings each one starts from (they can be changed after).
+const SIMPLIFY = {
+  off: { hint: "Keeps every pixel. The most strokes.", lone: "dash", minStroke: "0", join: 1 },
+  light: { hint: "Hatch lines run across tiny gaps and under the contour. Looks almost the same.", lone: "dash", minStroke: "0", join: 1 },
+  medium: { hint: "Also turns checkerboards into flat areas and drops short strokes. Good for large maps.", lone: "diagonal", minStroke: "2", join: 2 },
+  strong: { hint: "The fewest strokes. Small patterns such as paving disappear.", lone: "diagonal", minStroke: "3", join: 2 },
 };
 
 // A Game Boy screen, in pixels, and the size of its tiles.
@@ -92,7 +101,18 @@ function resetControls() {
   }
   toneOverrides = null;
   toneKey = "";
+  $("simplify-hint").textContent = SIMPLIFY[simplifyLevel()].hint;
   syncCard($("contour"), $("layer-ink").checked);
+}
+
+const simplifyLevel = () => ($("simplify").value in SIMPLIFY ? $("simplify").value : "light");
+
+function applySimplify() {
+  const level = SIMPLIFY[simplifyLevel()];
+  $("lone-pixels").value = level.lone;
+  $("min-stroke-mm").value = level.minStroke;
+  $("join").value = level.join;
+  $("simplify-hint").textContent = level.hint;
 }
 
 function setEnabled(on) {
@@ -138,6 +158,7 @@ function readOptions() {
     pixelMm: num("pixel-mm", 0.6, { allowZero: false }),
     strokeMm: num("stroke-mm", 0.4, { allowZero: false }),
     tones: toneOverrides,
+    simplify: simplifyLevel(),
     ditherMerge: Math.round(num("dither-merge", 2)),
     minSpeck: Math.round(num("min-speck", 0)),
     lonePixels: $("lone-pixels").value || "dash",
@@ -621,6 +642,9 @@ $("frame-snap").addEventListener("change", () => {
   moveFrame(frame.x, frame.y);
   showBitmap();
 });
+
+$("simplify").addEventListener("change", applySimplify);
+$("simplify-hint").textContent = SIMPLIFY[simplifyLevel()].hint;
 
 $("reset").addEventListener("click", () => {
   resetControls();

@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use clap::{Parser, ValueEnum};
 use ploxelart::{
     convert_art, lengths, parse_colour, read_art, Accent, Angle, Colour, Crop, LonePixels, Options,
+    Simplify,
 };
 
 /// Turn pixel-art bitmaps into clean pen-plotter SVGs.
@@ -29,6 +30,11 @@ struct Args {
     /// Pen width written into the SVG, in mm (display only)
     #[arg(long, default_value_t = 0.4, help_heading = "Paper")]
     stroke_mm: f64,
+
+    /// Trade detail for fewer strokes. Medium and strong also change the
+    /// defaults of --lone-pixels, --min-stroke-mm and --join
+    #[arg(long, value_enum, default_value_t = Level::Light, help_heading = "Simplify")]
+    simplify: Level,
 
     /// Hatch spacing per mid-tone (every Nth line; 1 = densest, 0 = blank)
     /// [default for 4 tones: 2,4]
@@ -70,9 +76,10 @@ struct Args {
     #[arg(long, value_delimiter = ',', help_heading = "Accent layer")]
     accent_pen: Vec<String>,
 
-    /// Ink pixels outside horizontal and vertical runs
-    #[arg(long, value_enum, default_value_t = Lone::Dash, help_heading = "Ink")]
-    lone_pixels: Lone,
+    /// Ink pixels outside horizontal and vertical runs [default: dash, or
+    /// diagonal from --simplify medium]
+    #[arg(long, value_enum, help_heading = "Ink")]
+    lone_pixels: Option<Lone>,
     /// Ink pen colour
     #[arg(long, default_value = "#000000", help_heading = "Ink")]
     ink_pen: String,
@@ -83,12 +90,14 @@ struct Args {
     /// Remove areas of one colour smaller than this many pixels (0 = keep all)
     #[arg(long, default_value_t = 0, help_heading = "Cleanup")]
     min_speck: usize,
-    /// Leave out strokes shorter than this, in mm
-    #[arg(long, default_value_t = 0.0, help_heading = "Cleanup")]
-    min_stroke_mm: f64,
+    /// Leave out hatch strokes shorter than this, in mm [default: 0; 2 for
+    /// --simplify medium, 3 for strong]
+    #[arg(long, help_heading = "Cleanup")]
+    min_stroke_mm: Option<f64>,
     /// Pen-down join distance, as a multiple of the normal (0 = always lift the pen)
-    #[arg(long, default_value_t = 1.0, help_heading = "Cleanup")]
-    join: f64,
+    /// [default: 1, or 2 from --simplify medium]
+    #[arg(long, help_heading = "Cleanup")]
+    join: Option<f64>,
 
     /// Leave out the ink layer
     #[arg(long, help_heading = "Layers")]
@@ -106,6 +115,18 @@ struct Args {
     /// Also save the art (cropped) as a PNG with one pixel per art pixel
     #[arg(long, help_heading = "Input")]
     save_art: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Level {
+    /// Hatching stops at every pixel of another colour
+    Off,
+    /// Hatch lines run across gaps of up to 2 pixels, and under the ink
+    Light,
+    /// Also merge checkerboards between any tones, and drop short strokes
+    Medium,
+    /// Bridge wider gaps and absorb small spots
+    Strong,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -132,10 +153,17 @@ fn options(args: &Args) -> Result<Options, String> {
         .iter()
         .map(|&d| angle(d))
         .collect::<Result<_, _>>()?;
+    let simplify = match args.simplify {
+        Level::Off => Simplify::Off,
+        Level::Light => Simplify::Light,
+        Level::Medium => Simplify::Medium,
+        Level::Strong => Simplify::Strong,
+    };
     Ok(Options {
         pixel_mm: args.pixel_mm,
         stroke_mm: args.stroke_mm,
         scale: args.scale,
+        simplify,
         hatch: (!args.hatch.is_empty()).then(|| args.hatch.clone()),
         angles: (!angles.is_empty()).then_some(angles),
         cross: args.cross.clone(),
@@ -152,12 +180,13 @@ fn options(args: &Args) -> Result<Options, String> {
         dither_merge: args.dither_merge,
         min_speck: args.min_speck,
         lone_pixels: match args.lone_pixels {
-            Lone::Dash => LonePixels::Dash,
-            Lone::Diagonal => LonePixels::Diagonal,
-            Lone::Drop => LonePixels::Drop,
+            Some(Lone::Dash) => LonePixels::Dash,
+            Some(Lone::Diagonal) => LonePixels::Diagonal,
+            Some(Lone::Drop) => LonePixels::Drop,
+            None => simplify.lone_pixels(),
         },
-        min_stroke_mm: args.min_stroke_mm,
-        join: args.join.max(0.0),
+        min_stroke_mm: args.min_stroke_mm.unwrap_or(simplify.min_stroke_mm()),
+        join: args.join.unwrap_or(simplify.join()).max(0.0),
         ink: !args.no_ink,
         ink_pen: colour(&args.ink_pen)?,
         ink_stroke_mm: args.ink_stroke_mm,
