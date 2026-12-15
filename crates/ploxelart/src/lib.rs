@@ -115,6 +115,45 @@ pub enum LonePixels {
     Drop,
 }
 
+/// Presets that trade detail for fewer pen lifts: each one sets a group of
+/// [`Options`], which can be changed afterwards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Simplify {
+    /// Hatching stops at every pixel of another colour.
+    Off,
+    /// Hatch lines run on across tiny gaps and under the contour (the default).
+    Light,
+    /// Also merge all checkerboards and drop short strokes.
+    Medium,
+    /// Bridge wider gaps and absorb small spots.
+    Strong,
+}
+
+impl Simplify {
+    pub fn apply(self, opts: &mut Options) {
+        let more = matches!(self, Simplify::Medium | Simplify::Strong);
+        opts.bridge = match self {
+            Simplify::Off => 0,
+            Simplify::Light | Simplify::Medium => 2,
+            Simplify::Strong => 3,
+        };
+        opts.under_ink = self != Simplify::Off;
+        opts.dither_all = more;
+        opts.min_speck = if self == Simplify::Strong { 6 } else { 0 };
+        opts.min_stroke_mm = match self {
+            Simplify::Off | Simplify::Light => 0.0,
+            Simplify::Medium => 2.0,
+            Simplify::Strong => 3.0,
+        };
+        opts.join = if more { 2.0 } else { 1.0 };
+        opts.lone_pixels = if more {
+            LonePixels::Diagonal
+        } else {
+            LonePixels::Dash
+        };
+    }
+}
+
 /// One pass of the optional third layer: extra hatching over one mid-tone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Accent {
@@ -158,6 +197,12 @@ pub struct Options {
     pub stroke_mm: f64,
     /// Image pixels per art pixel; 0 = detect.
     pub scale: u32,
+    /// Widest gap, in pixels, that a hatch line runs straight across instead
+    /// of stopping and starting again. 0 = stop at every gap.
+    pub bridge: usize,
+    /// Let hatching run on under the contour, which is drawn over it. Pixels
+    /// of the contour then do not count towards a gap. Needs the ink layer.
+    pub under_ink: bool,
     /// Hatch spacing per mid-tone, darkest first (every Nth line; 0 leaves the
     /// tone blank). One value applies to all tones. `None`: 2 for the darkest
     /// mid-tone up to 4 for the lightest.
@@ -172,9 +217,15 @@ pub struct Options {
     pub pens: Option<Vec<Colour>>,
     /// Dither merging: 0 = off, 1 = gentle, 2 = normal, 3 = strong.
     pub dither_merge: u8,
+    /// Merge checkerboards between any mid-tones and the paper, not only
+    /// between the lightest mid-tone and the paper.
+    pub dither_all: bool,
     /// Areas of one tone smaller than this many pixels take the colour around
     /// them. 0 or 1 = keep everything.
     pub min_speck: usize,
+    /// Let `min_speck` also change the contour: drop its specks, and fill
+    /// small areas enclosed by it. Otherwise the contour is kept as it is.
+    pub speck_ink: bool,
     /// Ink pixels outside horizontal and vertical runs.
     pub lone_pixels: LonePixels,
     /// Hatching strokes shorter than this (mm, after joining) are left out.
@@ -204,12 +255,16 @@ impl Default for Options {
             pixel_mm: 0.6,
             stroke_mm: 0.4,
             scale: 0,
+            bridge: 2,
+            under_ink: true,
             hatch: None,
             angles: None,
             cross: Vec::new(),
             pens: None,
             dither_merge: 2,
+            dither_all: false,
             min_speck: 0,
+            speck_ink: false,
             lone_pixels: LonePixels::Dash,
             min_stroke_mm: 0.0,
             join: 1.0,
@@ -284,9 +339,16 @@ pub fn convert_art(art: &Art, opts: &Options) -> Result<Conversion, String> {
         if tones >= 3 {
             grid = undither(&grid, paper - 1, paper, win, frac);
         }
+        if opts.dither_all {
+            for tone in (1..paper.saturating_sub(1)).rev() {
+                for other in (tone + 1..=paper).rev() {
+                    grid = undither(&grid, tone, other, win, frac);
+                }
+            }
+        }
     }
     if opts.min_speck > 1 {
-        remove_specks(&mut grid, opts.min_speck);
+        absorb_spots(&mut grid, opts.min_speck, !opts.speck_ink);
     }
     if let Some(c) = opts.crop {
         let (h, w) = (grid.len(), grid.first().map_or(0, |r| r.len()));
@@ -608,6 +670,11 @@ pub fn undither(grid: &Grid, tone: usize, paper: usize, win: usize, min_frac: f6
 /// them. Pixels touching at a corner count as one area (8-connected), so
 /// diagonal steps in outlines are kept with the outline they belong to.
 pub fn remove_specks(grid: &mut Grid, min_px: usize) {
+    absorb_spots(grid, min_px, false);
+}
+
+/// [`remove_specks`]; with `keep_ink`, the ink neither loses nor gains pixels.
+fn absorb_spots(grid: &mut Grid, min_px: usize, keep_ink: bool) {
     let h = grid.len();
     let w = grid.first().map_or(0, |r| r.len());
     let mut seen = vec![vec![false; w]; h];
@@ -644,12 +711,12 @@ pub fn remove_specks(grid: &mut Grid, min_px: usize) {
                             seen[ny][nx] = true;
                             comp.push((nx, ny));
                         }
-                    } else {
+                    } else if !(keep_ink && grid[ny][nx] == 0) {
                         *border.entry(grid[ny][nx]).or_default() += 1;
                     }
                 }
             }
-            if comp.len() < min_px {
+            if comp.len() < min_px && !(keep_ink && tone == 0) {
                 if let Some((&into, _)) = border
                     .iter()
                     .max_by_key(|&(&t, &n)| (n, std::cmp::Reverse(t)))
@@ -813,6 +880,80 @@ pub fn hatch(mask: &Mask, every: u32, angle: Angle) -> Vec<Seg> {
         }
     }
     segs
+}
+
+/// A tone's mask with its gaps of up to `gap` pixels along `angle` closed, so
+/// that hatch lines run on across them. Pixels set in `hidden` (under the
+/// contour) do not count towards a gap.
+fn bridge(mask: &Mask, angle: Angle, gap: usize, hidden: Option<&Mask>) -> Mask {
+    let mut out = mask.clone();
+    if gap == 0 && hidden.is_none() {
+        return out;
+    }
+    // hidden pixels included
+    let longest = gap as i64 + 10;
+    let (dx, dy) = match angle {
+        Angle::Horizontal => (1, 0),
+        Angle::Vertical => (0, 1),
+        Angle::Down => (1, 1),
+        Angle::Up => (1, -1),
+    };
+    for y in 0..mask.len() as i64 {
+        for x in 0..mask[0].len() as i64 {
+            if !is_set(mask, x, y) || is_set(mask, x + dx, y + dy) {
+                continue;
+            }
+            let mut visible = 0;
+            for k in 1..=longest {
+                let (u, v) = (x + dx * k, y + dy * k);
+                if is_set(mask, u, v) {
+                    for j in 1..k {
+                        out[(y + dy * j) as usize][(x + dx * j) as usize] = true;
+                    }
+                    break;
+                }
+                if !hidden.is_some_and(|h| is_set(h, u, v)) {
+                    visible += 1;
+                }
+                if visible > gap {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn add_mask(mask: &mut Mask, other: &Mask) {
+    for (row, more) in mask.iter_mut().zip(other) {
+        for (a, b) in row.iter_mut().zip(more) {
+            *a |= b;
+        }
+    }
+}
+
+/// Hatch a tone in one or more directions and join the lines up, as far as
+/// `opts.bridge` and `opts.under_ink` let them leave the tone.
+fn shade_tone(
+    grid: &Grid,
+    level: usize,
+    spacing: u32,
+    angles: &[Angle],
+    opts: &Options,
+) -> Vec<Polyline> {
+    let own = tone_mask(grid, level);
+    let hidden = (opts.ink && opts.under_ink).then(|| tone_mask(grid, 0));
+    let mut reach = own.clone();
+    let mut segs = Vec::new();
+    for &angle in angles {
+        let mask = bridge(&own, angle, opts.bridge, hidden.as_ref());
+        segs.extend(hatch(&mask, spacing, angle));
+        add_mask(&mut reach, &mask);
+    }
+    if let Some(hidden) = &hidden {
+        add_mask(&mut reach, hidden);
+    }
+    order_and_chain(&segs, &reach, spacing as f64 * 1.05 * opts.join)
 }
 
 /// The original 45° hatching (lines x - y = c); kept for compatibility.
@@ -999,12 +1140,9 @@ pub fn plot_layers(grid: &Grid, styles: &[ToneStyle], opts: &Options) -> Vec<Lay
     if opts.shade {
         let mut passes = Vec::new();
         for st in styles.iter().filter(|st| st.spacing > 0) {
-            let mask = tone_mask(grid, st.level);
-            let mut segs = hatch(&mask, st.spacing, st.angle);
-            if st.cross {
-                segs.extend(hatch(&mask, st.spacing, st.angle.perpendicular()));
-            }
-            let lines = order_and_chain(&segs, &mask, st.spacing as f64 * 1.05 * opts.join);
+            let both = [st.angle, st.angle.perpendicular()];
+            let angles = if st.cross { &both[..] } else { &both[..1] };
+            let lines = shade_tone(grid, st.level, st.spacing, angles, opts);
             passes.push((st.pen, lines));
         }
         push_by_pen(&mut layers, "shade", SHADE_PEN, opts.stroke_mm, passes);
@@ -1016,10 +1154,8 @@ pub fn plot_layers(grid: &Grid, styles: &[ToneStyle], opts: &Options) -> Vec<Lay
                 continue;
             };
             let spacing = a.spacing.max(1);
-            let mask = tone_mask(grid, st.level);
             let angle = a.angle.unwrap_or(st.angle.perpendicular());
-            let segs = hatch(&mask, spacing, angle);
-            let lines = order_and_chain(&segs, &mask, spacing as f64 * 1.05 * opts.join);
+            let lines = shade_tone(grid, st.level, spacing, &[angle], opts);
             passes.push((a.pen, lines));
         }
         push_by_pen(&mut layers, "accent", ACCENT_PEN, opts.stroke_mm, passes);
@@ -1201,6 +1337,63 @@ mod tests {
         let mut g = grid_from(&["333", "303", "333"]);
         remove_specks(&mut g, 2);
         assert_eq!(g, grid_from(&["333", "333", "333"]));
+    }
+
+    #[test]
+    fn hatching_bridges_small_gaps() {
+        let m = mask_from(&["##..##...##"]);
+        let rows = |m: &Mask| runs(&m[0]);
+        assert_eq!(bridge(&m, Angle::Horizontal, 0, None), m);
+        assert_eq!(
+            rows(&bridge(&m, Angle::Horizontal, 2, None)),
+            [(0, 6), (9, 11)]
+        );
+        // one pixel of the wide gap is under the contour
+        let ink = mask_from(&[".......#..."]);
+        assert_eq!(
+            rows(&bridge(&m, Angle::Horizontal, 2, Some(&ink))),
+            [(0, 11)]
+        );
+        // gaps are only closed along the hatching
+        let dots = mask_from(&["#..", "...", "..#"]);
+        assert_eq!(bridge(&dots, Angle::Vertical, 2, None), dots);
+        assert!(bridge(&dots, Angle::Down, 2, None)[1][1]);
+    }
+
+    #[test]
+    fn absorbing_spots_keeps_the_contour() {
+        let rows = ["33333", "30033", "31133", "33333"];
+        let mut g = grid_from(&rows);
+        absorb_spots(&mut g, 6, true);
+        assert_eq!(g, grid_from(&["33333", "30033", "33333", "33333"]));
+        // a spot closed in by ink stays too
+        let closed = ["000", "010", "000"];
+        let mut g = grid_from(&closed);
+        absorb_spots(&mut g, 6, true);
+        assert_eq!(g, grid_from(&closed));
+    }
+
+    #[test]
+    fn simplifying_saves_strokes() {
+        let strokes = |simplify: Simplify| {
+            let mut opts = Options::default();
+            simplify.apply(&mut opts);
+            let out = convert(&sample(), &opts).unwrap();
+            out.layers.iter().map(|l| l.polylines.len()).sum::<usize>()
+        };
+        let counts = [
+            Simplify::Off,
+            Simplify::Light,
+            Simplify::Medium,
+            Simplify::Strong,
+        ]
+        .map(strokes);
+        assert!(counts.windows(2).all(|w| w[1] < w[0]), "{counts:?}");
+
+        // the default options are the light preset
+        let mut light = Options::default();
+        Simplify::Light.apply(&mut light);
+        assert_eq!(format!("{light:?}"), format!("{:?}", Options::default()));
     }
 
     #[test]

@@ -24,17 +24,35 @@ const ANGLES = [
 ];
 // Values the controls start with (and return to on Reset).
 const DEFAULTS = {
+  simplify: "light",
+  "speck-ink": false,
   "layer-ink": true,
   "ink-pen": "#000000",
   "ink-stroke-mm": "0.4",
   "pixel-mm": "0.6",
   "dither-merge": 2,
-  "lone-pixels": "dash",
-  "min-speck": "0",
-  "min-stroke-mm": "0",
-  join: 1,
   scale: "0",
   "stroke-mm": "0.4",
+};
+
+// Simplify presets: the settings each one sets. They can be changed afterwards.
+const SIMPLIFY = {
+  off: {
+    hint: "Keeps every pixel. The most strokes.",
+    set: { bridge: 0, "under-ink": false, "dither-all": false, "min-speck": "0", "min-stroke-mm": "0", join: 1, "lone-pixels": "dash" },
+  },
+  light: {
+    hint: "Hatch lines run across tiny gaps and under the contour. Looks almost the same.",
+    set: { bridge: 2, "under-ink": true, "dither-all": false, "min-speck": "0", "min-stroke-mm": "0", join: 1, "lone-pixels": "dash" },
+  },
+  medium: {
+    hint: "Also turns checkerboards into flat areas and drops short strokes. Good for large maps.",
+    set: { bridge: 2, "under-ink": true, "dither-all": true, "min-speck": "0", "min-stroke-mm": "2", join: 2, "lone-pixels": "diagonal" },
+  },
+  strong: {
+    hint: "The fewest strokes. Small patterns such as paving disappear.",
+    set: { bridge: 3, "under-ink": true, "dither-all": true, "min-speck": "6", "min-stroke-mm": "3", join: 2, "lone-pixels": "diagonal" },
+  },
 };
 
 // A Game Boy screen, in pixels, and the size of its tiles.
@@ -85,14 +103,36 @@ function num(id, fallback, { min = 0, allowZero = true } = {}) {
 }
 
 function resetControls() {
-  for (const [id, value] of Object.entries(DEFAULTS)) {
+  setControls(DEFAULTS);
+  applySimplify();
+  toneOverrides = null;
+  toneKey = "";
+  syncCard($("contour"), $("layer-ink").checked);
+}
+
+const simplifyLevel = () => ($("simplify").value in SIMPLIFY ? $("simplify").value : "light");
+
+function setControls(values) {
+  for (const [id, value] of Object.entries(values)) {
     const el = $(id);
     if (typeof value === "boolean") el.checked = value;
     else el.value = value;
   }
-  toneOverrides = null;
-  toneKey = "";
-  syncCard($("contour"), $("layer-ink").checked);
+}
+
+function applySimplify() {
+  setControls(SIMPLIFY[simplifyLevel()].set);
+  showSimplifyHint();
+}
+
+// Say so when a setting no longer matches the chosen preset.
+function showSimplifyHint() {
+  const { hint, set } = SIMPLIFY[simplifyLevel()];
+  const same = Object.entries(set).every(([id, value]) =>
+    typeof value === "boolean" ? $(id).checked === value
+      : typeof value === "number" || $(id).localName === "wa-number-input" ? Number($(id).value) === Number(value)
+        : $(id).value === value);
+  $("simplify-hint").textContent = same ? hint : "Adjusted: some settings differ from this preset. Choose a preset to set them again.";
 }
 
 function setEnabled(on) {
@@ -138,6 +178,10 @@ function readOptions() {
     pixelMm: num("pixel-mm", 0.6, { allowZero: false }),
     strokeMm: num("stroke-mm", 0.4, { allowZero: false }),
     tones: toneOverrides,
+    bridge: Math.round(num("bridge", 2)),
+    underInk: $("under-ink").checked,
+    ditherAll: $("dither-all").checked,
+    speckInk: $("speck-ink").checked,
     ditherMerge: Math.round(num("dither-merge", 2)),
     minSpeck: Math.round(num("min-speck", 0)),
     lonePixels: $("lone-pixels").value || "dash",
@@ -622,6 +666,10 @@ $("frame-snap").addEventListener("change", () => {
   showBitmap();
 });
 
+$("simplify").addEventListener("change", applySimplify);
+// The controls may not be ready yet, but they start on the light preset.
+$("simplify-hint").textContent = SIMPLIFY.light.hint;
+
 $("reset").addEventListener("click", () => {
   resetControls();
   refresh();
@@ -637,6 +685,7 @@ for (const type of ["input", "change"]) {
       syncCard(card, card.querySelector(".tone-on").checked);
       toneOverrides = readTones();
     }
+    showSimplifyHint();
     if (t.id === "layer-ink") syncCard($("contour"), t.checked);
     scheduleRefresh();
   });
