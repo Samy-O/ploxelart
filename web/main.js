@@ -3,7 +3,7 @@ import { setIconPath } from "./vendor/webawesome/webawesome.loader.js";
 // Icons come from the bundled Font Awesome Free subset, never from the network.
 setIconPath("vendor/fontawesome/svgs");
 
-import init, { convertImage } from "./pkg/ploxelart_web.js";
+import init, { Picture } from "./pkg/ploxelart_web.js";
 
 // The converter, compiled to WebAssembly. Everything runs in the browser:
 // images are never uploaded anywhere.
@@ -37,8 +37,15 @@ const DEFAULTS = {
   "stroke-mm": "0.4",
 };
 
-// The open image: its file bytes, name and an object URL for showing it.
+// A Game Boy screen, in pixels, and the size of its tiles.
+const SCREEN = { width: 160, height: 144 };
+const TILE = 8;
+
+// The open image: its name, the converter's picture of it, and the scale
+// setting its art pixels were read with.
 let source = null;
+// Top-left corner of the Game Boy frame, in art pixels.
+let frame = { x: 0, y: 0 };
 let result = null;
 let pending = null;
 let running = false;
@@ -128,7 +135,6 @@ function readOptions() {
   return {
     pixelMm: num("pixel-mm", 0.6, { allowZero: false }),
     strokeMm: num("stroke-mm", 0.4, { allowZero: false }),
-    scale: Math.round(num("scale", 0)),
     tones: toneOverrides,
     ditherMerge: Math.round(num("dither-merge", 2)),
     minSpeck: Math.round(num("min-speck", 0)),
@@ -140,6 +146,7 @@ function readOptions() {
     inkStrokeMm: num("ink-stroke-mm", 0.4, { allowZero: false }),
     shade: toneOverrides ? toneOverrides.some((t) => t.spacing > 0) : true,
     accent: readAccent(),
+    crop: frameOn() ? { ...frame, ...SCREEN } : null,
   };
 }
 
@@ -226,6 +233,140 @@ function buildToneControls(midTones) {
   });
 }
 
+// ---------------------------------------------------------------- Game Boy frame
+
+const frameOn = () => $("frame-on").checked;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// Nearest allowed position: inside the art, and on the tile grid when snapping.
+function snapTo(v, max, offset) {
+  const pos = clamp(Math.round(v), 0, max);
+  if (!$("frame-snap").checked || max < offset) return pos;
+  const tiles = clamp(Math.round((pos - offset) / TILE), 0, Math.floor((max - offset) / TILE));
+  return offset + tiles * TILE;
+}
+
+function moveFrame(x, y) {
+  const { width, height, tiles } = source;
+  frame = {
+    x: snapTo(x, width - SCREEN.width, tiles[0]),
+    y: snapTo(y, height - SCREEN.height, tiles[1]),
+  };
+  Object.assign($("frame").style, {
+    left: `${(frame.x / width) * 100}%`,
+    top: `${(frame.y / height) * 100}%`,
+    width: `${(SCREEN.width / width) * 100}%`,
+    height: `${(SCREEN.height / height) * 100}%`,
+  });
+}
+
+// Fill the bitmap views with the part of the art that is drawn.
+async function showBitmap() {
+  const { canvas } = source;
+  const { x, y } = frameOn() ? frame : { x: 0, y: 0 };
+  const { width, height } = frameOn() ? SCREEN : canvas;
+  const part = Object.assign(document.createElement("canvas"), { width, height });
+  part.getContext("2d").drawImage(canvas, -x, -y);
+  const blob = await new Promise((done) => part.toBlob(done, "image/png"));
+  if (!source || source.canvas !== canvas) return;
+  if (source.url) URL.revokeObjectURL(source.url);
+  source.url = URL.createObjectURL(blob);
+  for (const img of document.querySelectorAll(".bitmap")) img.src = source.url;
+}
+
+function showView(view) {
+  $("view").value = view;
+  $("compare").hidden = view !== "compare";
+  $("bitmap-only").hidden = view !== "bitmap";
+  $("plot-only").hidden = view !== "plot";
+  $("framing").hidden = view !== "frame";
+  if (!source) return;
+  const { width, height } = frameOn() && view !== "frame" ? SCREEN : source;
+  $("stage").style.setProperty("--art-ratio", `${width} / ${height}`);
+}
+
+// Match the page to the frame switch.
+function syncFrame() {
+  const on = frameOn();
+  syncCard($("camera"), on);
+  $("view-frame").hidden = !on;
+  if (on) moveFrame(frame.x, frame.y);
+  if (on) showView("frame");
+  else showView($("view").value === "frame" ? "compare" : $("view").value);
+  showBitmap();
+}
+
+// Read the art pixels at the scale setting; tells the frame about a new size.
+function readPicture(scale) {
+  const { picture } = source;
+  if (source.scale !== null) picture.setScale(scale);
+  // The number of tones may change: start again from the defaults.
+  toneOverrides = null;
+  toneKey = "";
+  $("tone-list").replaceChildren();
+  const { width, height } = picture;
+  const canvas = $("art");
+  Object.assign(canvas, { width, height });
+  canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(picture.rgba()), width, height), 0, 0);
+  Object.assign(source, { scale, width, height, canvas, tiles: picture.tileOffset() });
+
+  const fits = width >= SCREEN.width && height >= SCREEN.height;
+  $("frame-on").disabled = !fits;
+  if (!fits) $("frame-on").checked = false;
+  $("frame-hint").textContent = fits
+    ? "Draw only one screen of 160 × 144 pixels. Drag the frame to choose it."
+    : `Needs at least 160 × 144 pixels of art. This image has ${width} × ${height}.`;
+  frame = { x: (width - SCREEN.width) / 2, y: (height - SCREEN.height) / 2 };
+  syncFrame();
+}
+
+function artPoint(event) {
+  const box = $("framing").getBoundingClientRect();
+  return {
+    x: ((event.clientX - box.left) / box.width) * source.width,
+    y: ((event.clientY - box.top) / box.height) * source.height,
+  };
+}
+
+// Where the pointer holds the frame, in art pixels, while dragging.
+let grip = null;
+
+$("framing").addEventListener("pointerdown", (event) => {
+  if (!source || event.button !== 0) return;
+  const p = artPoint(event);
+  const inside = event.target === $("frame");
+  grip = inside
+    ? { x: p.x - frame.x, y: p.y - frame.y }
+    : { x: SCREEN.width / 2, y: SCREEN.height / 2 };
+  $("framing").setPointerCapture(event.pointerId);
+  if (!inside) moveFrame(p.x - grip.x, p.y - grip.y);
+});
+$("framing").addEventListener("pointermove", (event) => {
+  if (!grip) return;
+  const p = artPoint(event);
+  moveFrame(p.x - grip.x, p.y - grip.y);
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  $("framing").addEventListener(type, () => {
+    if (!grip) return;
+    grip = null;
+    frameMoved();
+  });
+}
+$("frame").addEventListener("keydown", (event) => {
+  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const by = $("frame-snap").checked ? TILE : 1;
+  moveFrame(frame.x + step[0] * by, frame.y + step[1] * by);
+  frameMoved();
+});
+
+function frameMoved() {
+  showBitmap();
+  scheduleRefresh();
+}
+
 // ---------------------------------------------------------------- conversion
 
 function showError(text) {
@@ -269,6 +410,11 @@ function layerRow(layer) {
   return row;
 }
 
+function scaleNote({ scale, recovered }) {
+  if (recovered) return ` · resized ${scale.toFixed(2)}×, recovered`;
+  return scale > 1 ? ` · ${scale}× upscale` : "";
+}
+
 function showResult(r) {
   result = r;
   const key = `${source.id}|${r.midTones.length}`;
@@ -278,9 +424,8 @@ function showResult(r) {
   }
   $("ink-swatch").style.setProperty("--swatch", r.palette[0]);
   renderPlot(r.svg);
-  $("stage").style.setProperty("--art-ratio", `${r.width} / ${r.height}`);
   $("stat-size").textContent = `${r.widthMm.toFixed(0)} × ${r.heightMm.toFixed(0)} mm`;
-  $("stat-image").textContent = `${r.imageWidth} × ${r.imageHeight} px` + (r.scale > 1 ? ` · ${r.scale}× upscale` : "");
+  $("stat-image").textContent = source.imageSize + scaleNote(source.picture);
   $("stat-art").textContent = `${r.width} × ${r.height} px · ${r.tones} tones`;
   const total = r.layers.reduce((n, l) => n + l.strokes, 0);
   const layers = r.layers.map(layerRow);
@@ -299,18 +444,19 @@ function showResult(r) {
 // One conversion at a time; if options change meanwhile, run again with the latest.
 async function refresh() {
   if (!source) return;
-  pending = readOptions();
+  pending = true;
   if (running) return;
   running = true;
   $("busy").hidden = false;
   while (pending) {
-    const options = pending;
     pending = null;
     try {
       await ready;
       // Let the spinner show before the (synchronous) conversion runs.
       await new Promise((r) => setTimeout(r, 16));
-      showResult(convertImage(source.bytes, options));
+      const scale = Math.round(num("scale", 0));
+      if (scale !== source.scale) readPicture(scale);
+      showResult(source.picture.convert(readOptions()));
       showError("");
     } catch (err) {
       showError(err?.message || String(err));
@@ -335,13 +481,25 @@ async function openFile(file) {
     showError(`${file.name} is not a supported image (PNG, GIF, BMP, JPEG or WebP).`);
     return;
   }
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  if (source) URL.revokeObjectURL(source.url);
-  // A new image may have a different number of tones.
-  toneOverrides = null;
-  toneKey = "";
-  source = { id: ++opened, name: file.name, bytes, url: URL.createObjectURL(file) };
-  for (const img of document.querySelectorAll(".bitmap")) img.src = source.url;
+  let picture;
+  const scale = Math.round(num("scale", 0));
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    await ready;
+    picture = new Picture(bytes, scale);
+  } catch (err) {
+    showError(err?.message || String(err));
+    return;
+  }
+  if (source) {
+    URL.revokeObjectURL(source.url);
+    source.picture.free();
+  }
+  source = {
+    id: ++opened, name: file.name, picture, scale: null, url: null,
+    imageSize: `${picture.imageWidth} × ${picture.imageHeight} px`,
+  };
+  readPicture(scale);
   $("file-name").textContent = file.name;
   $("file-name").hidden = false;
   $("empty").hidden = true;
@@ -356,10 +514,20 @@ function pickAndOpen() {
 }
 
 function saveSvg() {
-  if (!result) return;
-  const base = (source?.name || "drawing").replace(/\.[^.]+$/, "");
-  const url = URL.createObjectURL(new Blob([result.svg], { type: "image/svg+xml" }));
-  const link = Object.assign(document.createElement("a"), { href: url, download: `${base}.svg` });
+  if (result) download(new Blob([result.svg], { type: "image/svg+xml" }), "svg");
+}
+
+// The framed Game Boy screen, one pixel per art pixel.
+function savePhoto() {
+  const part = Object.assign(document.createElement("canvas"), SCREEN);
+  part.getContext("2d").drawImage(source.canvas, -frame.x, -frame.y);
+  part.toBlob((blob) => download(blob, "png"), "image/png");
+}
+
+function download(blob, extension) {
+  const base = (source?.name || "drawing").replace(/\.[^.]+$/, "") + (frameOn() ? `-${frame.x}-${frame.y}` : "");
+  const url = URL.createObjectURL(blob);
+  const link = Object.assign(document.createElement("a"), { href: url, download: `${base}.${extension}` });
   document.body.append(link);
   link.click();
   link.remove();
@@ -382,6 +550,14 @@ $("open-sample").addEventListener("click", async () => {
 
 $("file-input").addEventListener("change", (event) => openFile(event.target.files[0]));
 $("save").addEventListener("click", saveSvg);
+$("save-photo").addEventListener("click", savePhoto);
+
+$("frame-on").addEventListener("change", () => source && syncFrame());
+$("frame-snap").addEventListener("change", () => {
+  if (!source) return;
+  moveFrame(frame.x, frame.y);
+  showBitmap();
+});
 
 $("reset").addEventListener("click", () => {
   resetControls();
@@ -403,11 +579,14 @@ for (const type of ["input", "change"]) {
   });
 }
 
-$("view").addEventListener("change", (event) => {
-  const view = event.target.value;
-  $("compare").hidden = view !== "compare";
-  $("bitmap-only").hidden = view !== "bitmap";
-  $("plot-only").hidden = view !== "plot";
+$("view").addEventListener("change", (event) => showView(event.target.value));
+
+// Paste a screenshot.
+addEventListener("paste", (event) => {
+  const file = [...(event.clipboardData?.files || [])].find((f) => f.type.startsWith("image/"));
+  if (!file) return;
+  event.preventDefault();
+  openFile(new File([file], "screenshot.png", { type: file.type }));
 });
 
 // Drop an image anywhere on the window.

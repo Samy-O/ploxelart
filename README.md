@@ -24,7 +24,9 @@ PloxelArt comes as a web app and as a command-line tool.
 
 **[samy-o.github.io/ploxelart](https://samy-o.github.io/ploxelart/)**
 
-Open an image (or drop it on the page), and set up the contour and each tone in its own card: turn it on or off, pick the pen colour, hatch spacing and angle, crosshatch, or add an accent pass with its own pen. The plotter preview and stroke counts update as you go. Save the result as an SVG.
+Open an image, drop it on the page or paste a screenshot with Ctrl+V, then set up the contour and each tone in its own card: turn it on or off, pick the pen colour, hatch spacing and angle, crosshatch, or add an accent pass with its own pen. The plotter preview and stroke counts update as you go. Save the result as an SVG.
+
+To draw a single screen of a larger map, turn on **Game Boy frame**: drag a 160 × 144 frame over the image, or move it with the arrow keys. It snaps to the game's 8 × 8 tiles. You can also save the framed part as a clean PNG, with one pixel per art pixel.
 
 The converter runs in your browser (compiled to WebAssembly), so images are never uploaded.
 
@@ -63,14 +65,17 @@ cargo run --release -p ploxelart -- examples/sample_town.png
 | `--min-stroke-mm` | `0` | drop hatch strokes shorter than this. Ink is never dropped |
 | `--join` | `1` | how far the pen may travel down between strokes, as a multiple of the hatch spacing. `0` lifts the pen between every stroke |
 | `--no-ink`, `--no-shade` | | leave out a layer |
-| `--scale` | auto | image pixels per art pixel. Upscaled screenshots (2×, 3×, …) are detected and reduced to 1:1 |
+| `--scale` | auto | image pixels per art pixel. Upscaled screenshots (2×, 3×, …) are detected and reduced to 1:1, and resized images are recovered. `1` uses the image as it is |
+| `--crop` | everything | draw only this part, in art pixels: `X,Y,WIDTH,HEIGHT`, e.g. `--crop 16,8,160,144` |
+| `--save-art` | | also save the art (cropped) as a PNG with one pixel per art pixel |
 | `--stroke-mm` | `0.4` | pen width written into the SVG (display only) |
 
 The SVG is in millimetres, with one Inkscape layer per pen, in plotting order: shading, then accent passes, then `ink` on top. Each layer has its pen's colour. Shading or accent passes that use different pens get one layer per pen, named like `shade-3f9aa5`.
 
 ## Input tips
 
-- **Use pixel-exact images.** A resized or JPEG-compressed image has blurred edges with many in-between colours, and every one of them becomes stray strokes. Integer upscales (2×, 3×) are fine.
+- **Pixel-exact images are best.** Whole-number upscales (2×, 3×) are fine too.
+- **Screenshots and resized images are recovered.** Zoomed web pages blur the art and give its pixels a fractional size, such as 3.61 image pixels. PloxelArt measures that size, reads the middle of each art pixel and restores the original colours. Zoom in until an art pixel covers at least 3 screen pixels: below about 2.5 it cannot be recovered, and small thumbnails cannot either. It needs art of up to 8 colours, and at least 32 × 32 art pixels.
 - **Colours are ranked by brightness.** The darkest colour is ink, the lightest is paper, and the ones in between are mid-tones. Images with up to 8 distinct colours are used as they are. Anything with more colours is reduced to 4 brightness levels.
 - **Transparent pixels** count as paper.
 

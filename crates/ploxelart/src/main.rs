@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use ploxelart::{convert, lengths, parse_colour, Accent, Angle, Colour, LonePixels, Options};
+use ploxelart::{
+    convert_art, lengths, parse_colour, read_art, Accent, Angle, Colour, Crop, LonePixels, Options,
+};
 
 /// Turn pixel-art bitmaps into clean pen-plotter SVGs.
 ///
@@ -95,9 +97,15 @@ struct Args {
     #[arg(long, help_heading = "Layers")]
     no_shade: bool,
 
-    /// Image pixels per art pixel; 0 = detect
+    /// Image pixels per art pixel; 0 = detect, and recover resized images
     #[arg(long, default_value_t = 0, help_heading = "Input")]
     scale: u32,
+    /// Draw only this part, in art pixels: X,Y,WIDTH,HEIGHT (e.g. 0,0,160,144)
+    #[arg(long, value_delimiter = ',', value_names = ["X,Y,WIDTH,HEIGHT"], help_heading = "Input")]
+    crop: Vec<usize>,
+    /// Also save the art (cropped) as a PNG with one pixel per art pixel
+    #[arg(long, help_heading = "Input")]
+    save_art: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -175,6 +183,16 @@ fn options(args: &Args) -> Result<Options, String> {
                 })
             })
             .collect::<Result<_, String>>()?,
+        crop: match args.crop[..] {
+            [] => None,
+            [x, y, width, height] => Some(Crop {
+                x,
+                y,
+                width,
+                height,
+            }),
+            _ => return Err("--crop needs X,Y,WIDTH,HEIGHT".into()),
+        },
     })
 }
 
@@ -195,7 +213,8 @@ fn main() -> ExitCode {
     let run = || -> Result<(), String> {
         let opts = options(&args)?;
         let img = image::open(&args.input).map_err(|e| format!("{}: {e}", args.input.display()))?;
-        let out = convert(&img, &opts)?;
+        let art = read_art(&img, args.scale);
+        let out = convert_art(&art, &opts)?;
 
         let p = args.pixel_mm;
         println!(
@@ -205,6 +224,30 @@ fn main() -> ExitCode {
             out.height,
             out.tones
         );
+        if art.recovered {
+            println!(
+                "  resized image: recovered at {:.2} image pixels per art pixel",
+                art.scale
+            );
+        }
+        if let Some(path) = &args.save_art {
+            let c = opts.crop.unwrap_or(Crop {
+                x: 0,
+                y: 0,
+                width: out.width,
+                height: out.height,
+            });
+            image::imageops::crop_imm(
+                &art.image,
+                c.x as u32,
+                c.y as u32,
+                c.width as u32,
+                c.height as u32,
+            )
+            .to_image()
+            .save(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
         for layer in &out.layers {
             let (draw, up) = lengths(&layer.polylines);
             println!(

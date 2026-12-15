@@ -1,11 +1,12 @@
 //! PloxelArt in the browser: the converter compiled to WebAssembly.
 //!
-//! JavaScript calls [`convert_image`] with the image file's bytes and the
-//! options from the page, and gets the SVG and its stats back.
+//! JavaScript opens an image file's bytes as a [`Picture`], which finds its art
+//! pixels once, then calls [`Picture::convert`] with the options from the page
+//! and gets the SVG and its stats back.
 
 use ploxelart::{
-    convert, hex, lengths, parse_colour, Accent, Angle, Colour, LonePixels, Options, ACCENT_PEN,
-    INK_PEN, SHADE_PEN,
+    convert_art, hex, lengths, parse_colour, read_art, tile_offset, Accent, Angle, Art, Colour,
+    Crop, LonePixels, Options, ACCENT_PEN, INK_PEN, SHADE_PEN,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -32,12 +33,20 @@ struct UiAccent {
     pen: Option<String>,
 }
 
+/// Part of the art, in art pixels.
+#[derive(Deserialize)]
+struct UiCrop {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiOptions {
     pixel_mm: f64,
     stroke_mm: f64,
-    scale: u32,
     /// One entry per mid-tone, darkest first; None for the defaults.
     tones: Option<Vec<UiTone>>,
     dither_merge: u8,
@@ -52,6 +61,7 @@ pub struct UiOptions {
     shade: bool,
     #[serde(default)]
     accent: Vec<UiAccent>,
+    crop: Option<UiCrop>,
 }
 
 #[derive(Serialize)]
@@ -82,13 +92,9 @@ struct ToneInfo {
 #[serde(rename_all = "camelCase")]
 pub struct Converted {
     svg: String,
-    /// Size in art pixels (after undoing an upscale).
+    /// Size of the drawing in art pixels.
     width: usize,
     height: usize,
-    /// Size of the image file, and image pixels per art pixel.
-    image_width: u32,
-    image_height: u32,
-    scale: u32,
     /// Number of tones, including ink and paper.
     tones: usize,
     /// Ink colour, mid-tones, paper colour, as #rrggbb.
@@ -138,7 +144,7 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
     Ok(Options {
         pixel_mm: o.pixel_mm,
         stroke_mm: o.stroke_mm,
-        scale: o.scale,
+        scale: 0,
         hatch,
         angles,
         cross,
@@ -168,15 +174,106 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
                 })
             })
             .collect::<Result<_, String>>()?,
+        crop: o.crop.map(|c| Crop {
+            x: c.x,
+            y: c.y,
+            width: c.width,
+            height: c.height,
+        }),
     })
 }
 
-/// Decode an image file (PNG, GIF, BMP, JPEG or WebP) and convert it.
-pub fn convert_bytes(bytes: &[u8], options: UiOptions) -> Result<Converted, String> {
-    let img = image::load_from_memory(bytes)
-        .map_err(|e| format!("This file could not be read as an image: {e}"))?;
+/// An open image: the file as decoded, and its art pixels.
+#[wasm_bindgen]
+pub struct Picture {
+    image: image::DynamicImage,
+    art: Art,
+}
+
+impl Picture {
+    /// Decode an image file (PNG, GIF, BMP, JPEG or WebP).
+    pub fn from_bytes(bytes: &[u8], scale: u32) -> Result<Picture, String> {
+        let image = image::load_from_memory(bytes)
+            .map_err(|e| format!("This file could not be read as an image: {e}"))?;
+        let art = read_art(&image, scale);
+        Ok(Picture { image, art })
+    }
+}
+
+#[wasm_bindgen]
+impl Picture {
+    /// `scale`: image pixels per art pixel; 0 detects it.
+    #[wasm_bindgen(constructor)]
+    pub fn new(bytes: &[u8], scale: u32) -> Result<Picture, JsError> {
+        Picture::from_bytes(bytes, scale).map_err(|e| JsError::new(&e))
+    }
+
+    /// Read the art pixels again at another scale.
+    #[wasm_bindgen(js_name = setScale)]
+    pub fn set_scale(&mut self, scale: u32) {
+        self.art = read_art(&self.image, scale);
+    }
+
+    /// Size of the image file.
+    #[wasm_bindgen(getter, js_name = imageWidth)]
+    pub fn image_width(&self) -> u32 {
+        self.image.width()
+    }
+
+    #[wasm_bindgen(getter, js_name = imageHeight)]
+    pub fn image_height(&self) -> u32 {
+        self.image.height()
+    }
+
+    /// Size in art pixels.
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> u32 {
+        self.art.image.width()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> u32 {
+        self.art.image.height()
+    }
+
+    /// Image pixels per art pixel.
+    #[wasm_bindgen(getter)]
+    pub fn scale(&self) -> f64 {
+        self.art.scale
+    }
+
+    /// The image was resized, and its pixels had to be recovered.
+    #[wasm_bindgen(getter)]
+    pub fn recovered(&self) -> bool {
+        self.art.recovered
+    }
+
+    /// The art pixels as RGBA bytes, for a canvas.
+    pub fn rgba(&self) -> Vec<u8> {
+        let pixels = self.art.image.pixels();
+        pixels.flat_map(|p| [p.0[0], p.0[1], p.0[2], 255]).collect()
+    }
+
+    /// Where the game's 8 x 8 tiles start: [x, y], below 8.
+    #[wasm_bindgen(js_name = tileOffset)]
+    pub fn tile_offset(&self) -> Vec<u32> {
+        let (x, y) = tile_offset(&self.art.image);
+        vec![x as u32, y as u32]
+    }
+
+    /// Draw the art with the page's options.
+    pub fn convert(&self, options: JsValue) -> Result<JsValue, JsError> {
+        let options: UiOptions =
+            serde_wasm_bindgen::from_value(options).map_err(|e| JsError::new(&e.to_string()))?;
+        let out = convert_picture(&self.art, options).map_err(|e| JsError::new(&e))?;
+        out.serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(|e| JsError::new(&e.to_string()))
+    }
+}
+
+fn convert_picture(art: &Art, options: UiOptions) -> Result<Converted, String> {
     let opts = to_options(options)?;
-    let out = convert(&img, &opts)?;
+    let out = convert_art(art, &opts)?;
     let p = opts.pixel_mm;
     let layers = out
         .layers
@@ -193,9 +290,6 @@ pub fn convert_bytes(bytes: &[u8], options: UiOptions) -> Result<Converted, Stri
         })
         .collect();
     Ok(Converted {
-        image_width: img.width(),
-        image_height: img.height(),
-        scale: img.width() / out.width.max(1) as u32,
         width_mm: out.width as f64 * p,
         height_mm: out.height as f64 * p,
         palette: out.palette.iter().map(|&c| hex(c)).collect(),
@@ -219,16 +313,6 @@ pub fn convert_bytes(bytes: &[u8], options: UiOptions) -> Result<Converted, Stri
     })
 }
 
-/// Convert an image file's bytes with the page's options.
-#[wasm_bindgen(js_name = convertImage)]
-pub fn convert_image(bytes: &[u8], options: JsValue) -> Result<JsValue, JsError> {
-    let options: UiOptions =
-        serde_wasm_bindgen::from_value(options).map_err(|e| JsError::new(&e.to_string()))?;
-    let out = convert_bytes(bytes, options).map_err(|e| JsError::new(&e))?;
-    out.serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-        .map_err(|e| JsError::new(&e.to_string()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,7 +321,6 @@ mod tests {
         UiOptions {
             pixel_mm: 0.6,
             stroke_mm: 0.4,
-            scale: 0,
             tones: None,
             dither_merge: 2,
             min_speck: 0,
@@ -249,21 +332,28 @@ mod tests {
             ink_stroke_mm: None,
             shade: true,
             accent: Vec::new(),
+            crop: None,
         }
     }
 
     #[test]
     fn converts_the_sample_like_the_cli() {
         let bytes = include_bytes!("../../../examples/sample_town.png");
-        let out = convert_bytes(bytes, defaults()).unwrap();
+        let picture = Picture::from_bytes(bytes, 0).unwrap();
+        let out = convert_picture(&picture.art, defaults()).unwrap();
         assert_eq!(out.svg, include_str!("../../../examples/sample_town.svg"));
         assert_eq!(out.mid_tones.len(), 2);
         // the sample is drawn at full size, not upscaled
-        assert_eq!((out.image_width, out.scale, out.width), (320, 1, 320));
+        assert_eq!(
+            (picture.image_width(), picture.scale(), picture.width()),
+            (320, 1.0, 320)
+        );
+        assert_eq!(picture.rgba().len(), 320 * 288 * 4);
+        assert_eq!(picture.tile_offset(), vec![0, 0]);
     }
 
     #[test]
     fn rejects_non_images() {
-        assert!(convert_bytes(b"not an image", defaults()).is_err());
+        assert!(Picture::from_bytes(b"not an image", 0).is_err());
     }
 }
