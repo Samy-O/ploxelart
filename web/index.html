@@ -234,5 +234,27 @@
       </div>
     </main>
   </wa-split-panel>
+
+  <!-- Last on the page: browsers restore typed values by position on reload. -->
+  <wa-dialog id="save-dialog" label="Save SVG">
+    <form id="save-form" class="wa-stack wa-gap-m">
+      <wa-input id="save-name" label="Name" size="s" required
+        hint="Each file per layer adds its layer's name."></wa-input>
+      <wa-checkbox id="save-stamp" size="s">Add a timestamp</wa-checkbox>
+      <wa-radio-group id="save-mode" label="Layers" size="s" value="group">
+        <wa-radio value="group">One SVG, all layers grouped</wa-radio>
+        <wa-radio value="split">ZIP archive, one SVG per layer</wa-radio>
+      </wa-radio-group>
+      <div class="wa-stack wa-gap-3xs">
+        <span class="layer-detail">Saves as</span>
+        <code id="save-preview" class="save-preview"></code>
+      </div>
+    </form>
+    <wa-button slot="footer" appearance="outlined" size="s" data-dialog="close">Cancel</wa-button>
+    <wa-button slot="footer" id="save-confirm" variant="brand" size="s">
+      <wa-icon slot="start" name="floppy-disk"></wa-icon>
+      Save
+    </wa-button>
+  </wa-dialog>
 </body>
 </html>
