@@ -223,3 +223,12 @@ body.dragging .stage-area {
 .tone-row wa-number-input.pen-size {
   width: 14ch;
 }
+
+/* Save dialog */
+.save-preview {
+  font-family: var(--wa-font-family-code);
+  font-size: var(--wa-font-size-xs);
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--wa-color-text-quiet);
+}

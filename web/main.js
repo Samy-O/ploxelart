@@ -147,6 +147,15 @@ function syncCard(card, on) {
   if (accent) card.querySelector(".accent-body").hidden = !accent.checked;
 }
 
+// A colour picker's value as #rrggbb, or `fallback` if it holds anything else
+// (such as a value the browser restored into the wrong control on reload).
+function penValue(picker, fallback) {
+  const v = String(picker?.value || "").trim();
+  if (/^#[0-9a-f]{6}$/i.test(v)) return v;
+  if (/^#[0-9a-f]{3}$/i.test(v)) return "#" + [...v.slice(1)].map((c) => c + c).join("");
+  return fallback;
+}
+
 function readTones() {
   return [...document.querySelectorAll(".tone-card")].map((card) => ({
     spacing: card.querySelector(".tone-on").checked
@@ -154,7 +163,7 @@ function readTones() {
       : 0,
     angle: Number(card.querySelector(".tone-angle").value || 135),
     cross: card.querySelector(".tone-cross").checked,
-    pen: card.querySelector(".tone-pen").value || SHADE_PEN,
+    pen: penValue(card.querySelector(".tone-pen"), SHADE_PEN),
   }));
 }
 
@@ -168,7 +177,7 @@ function readAccent() {
         tone: Number(card.dataset.level),
         spacing: Math.max(1, Math.round(Number(card.querySelector(".accent-spacing").value) || 2)),
         angle: angle === "across" || !angle ? null : Number(angle),
-        pen: card.querySelector(".accent-pen").value || ACCENT_PEN,
+        pen: penValue(card.querySelector(".accent-pen"), ACCENT_PEN),
       };
     });
 }
@@ -188,7 +197,7 @@ function readOptions() {
     minStrokeMm: num("min-stroke-mm", 0),
     join: num("join", 1),
     ink: $("layer-ink").checked,
-    inkPen: $("ink-pen").value || "#000000",
+    inkPen: penValue($("ink-pen"), "#000000"),
     inkStrokeMm: num("ink-stroke-mm", 0.4, { allowZero: false }),
     shade: toneOverrides ? toneOverrides.some((t) => t.spacing > 0) : true,
     accent: readAccent(),
@@ -562,7 +571,11 @@ async function refresh() {
       await new Promise((r) => setTimeout(r, 16));
       const scale = Math.round(num("scale", 0));
       if (scale !== source.scale) readPicture(scale);
-      showResult(source.picture.convert(readOptions()));
+      const options = readOptions();
+      const converted = source.picture.convert(options);
+      // Kept to name the accent layers when saving.
+      converted.accent = options.accent;
+      showResult(converted);
       showError("");
     } catch (err) {
       showError(err?.message || String(err));
@@ -619,21 +632,181 @@ function pickAndOpen() {
   $("file-input").click();
 }
 
-function saveSvg() {
-  if (result) download(new Blob([result.svg], { type: "image/svg+xml" }), "svg");
+// ---------------------------------------------------------------- saving
+
+const INKSCAPE_NS = "http://www.inkscape.org/namespaces/inkscape";
+const SAVE_MODE_KEY = "ploxelart-save-mode";
+const SAVE_STAMP_KEY = "ploxelart-save-stamp";
+
+// The open file's name, without extension, and the frame's corner if framed.
+function defaultBase() {
+  return (source?.name || "drawing").replace(/\.[^.]+$/, "") + (frameOn() ? `-${frame.x}-${frame.y}` : "");
+}
+
+// Local time as 20261219-103412.
+function timestamp(d = new Date()) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+// Safe in file names on every system.
+function cleanName(name) {
+  return name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, "-").replace(/^[\s.-]+|[\s.-]+$/g, "") || "drawing";
+}
+
+const tones = (levels) => levels.map((l) => String(l).padStart(2, "0")).join("-");
+
+// Names for the converter's layers, in order: outline, tone-01, accent-tone-02...
+// Tones that share a pen are drawn in one layer, named after all of them (tone-01-03).
+function layerLabels(r) {
+  const labels = r.layers.map((layer) => {
+    const [kind, pen] = layer.name.split("-");
+    const samePen = (p) => !pen || p.toLowerCase() === layer.colour.toLowerCase();
+    if (kind === "ink") return "outline";
+    if (kind === "shade") {
+      const levels = r.midTones.filter((t) => t.spacing > 0 && samePen(t.pen)).map((t) => t.level);
+      return levels.length ? `tone-${tones(levels)}` : "tones";
+    }
+    if (kind === "accent") {
+      const levels = (r.accent || []).filter((a) => samePen(a.pen)).map((a) => a.tone);
+      return levels.length ? `accent-tone-${tones(levels)}` : "accent";
+    }
+    return layer.name;
+  });
+  // Never two files with the same name.
+  return labels.map((l, i) => (labels.indexOf(l) === i ? l : `${l}-${i + 1}`));
+}
+
+// The SVG with every layer labelled for Inkscape and plotter software, and
+// with only the layer at `keep` if given.
+function exportSvg(svgText, labels, keep = null) {
+  const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+  const groups = [...doc.documentElement.children].filter((g) => g.getAttributeNS(INKSCAPE_NS, "groupmode") === "layer");
+  groups.forEach((g, i) => {
+    if (keep !== null && i !== keep) {
+      // Drop the line break after it too.
+      if (g.nextSibling?.nodeType === Node.TEXT_NODE) g.nextSibling.remove();
+      g.remove();
+    } else {
+      g.setAttributeNS(INKSCAPE_NS, "inkscape:label", labels[i]);
+    }
+  });
+  return `<?xml version="1.0" encoding="utf-8"?>\n${new XMLSerializer().serializeToString(doc.documentElement)}\n`;
+}
+
+// What the dialog's settings save: [file name, contents].
+function saveFiles(stamp) {
+  const base = cleanName($("save-name").value) + ($("save-stamp").checked ? `_${stamp}` : "");
+  const labels = layerLabels(result);
+  if ($("save-mode").value !== "split") return { name: `${base}.svg`, files: [[`${base}.svg`, exportSvg(result.svg, labels)]] };
+  const files = result.layers
+    .map((layer, i) => [layer, i])
+    .filter(([layer]) => layer.strokes > 0)
+    .map(([, i]) => [`${base}_${labels[i]}.svg`, exportSvg(result.svg, labels, i)]);
+  return { name: `${base}.zip`, files };
+}
+
+function showSavePreview() {
+  if (!result) return;
+  const { name, files } = saveFiles(timestamp());
+  $("save-preview").textContent = files.length === 1 && name === files[0][0]
+    ? name
+    : `${name}\n${files.map(([f]) => `  ${f}`).join("\n")}`;
+}
+
+function openSaveDialog() {
+  if (!result) return;
+  // Keep a name typed for this file; otherwise start from the file's name.
+  if (source.saveName == null) $("save-name").value = defaultBase();
+  else $("save-name").value = source.saveName;
+  $("save-mode").value = localStorage.getItem(SAVE_MODE_KEY) || "group";
+  $("save-stamp").checked = localStorage.getItem(SAVE_STAMP_KEY) === "on";
+  showSavePreview();
+  $("save-dialog").open = true;
+}
+
+function confirmSave() {
+  if (!result) return;
+  source.saveName = $("save-name").value;
+  localStorage.setItem(SAVE_MODE_KEY, $("save-mode").value);
+  localStorage.setItem(SAVE_STAMP_KEY, $("save-stamp").checked ? "on" : "off");
+  const { name, files } = saveFiles(timestamp());
+  const blob = name.endsWith(".zip")
+    ? zip(files)
+    : new Blob([files[0][1]], { type: "image/svg+xml" });
+  download(blob, name);
+  $("save-dialog").open = false;
+}
+
+// ZIP archive, stored without compression (SVG files plot the same either way).
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function zip(files, date = new Date()) {
+  const enc = new TextEncoder();
+  const time = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
+  const day = ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, text] of files) {
+    const nameBytes = enc.encode(name);
+    const data = enc.encode(text);
+    const crc = crc32(data);
+    // Shared by the local header (from its version field) and the central one.
+    const common = (v, at) => {
+      v.setUint16(at, 20, true); // version needed
+      v.setUint16(at + 2, 0x0800, true); // UTF-8 names
+      v.setUint16(at + 4, 0, true); // stored
+      v.setUint16(at + 6, time, true);
+      v.setUint16(at + 8, day, true);
+      v.setUint32(at + 10, crc, true);
+      v.setUint32(at + 14, data.length, true);
+      v.setUint32(at + 18, data.length, true);
+      v.setUint16(at + 22, nameBytes.length, true);
+    };
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    common(local, 4);
+    parts.push(local, nameBytes, data);
+
+    const entry = new DataView(new ArrayBuffer(46));
+    entry.setUint32(0, 0x02014b50, true);
+    entry.setUint16(4, 20, true); // made by
+    common(entry, 6);
+    entry.setUint32(42, offset, true);
+    central.push(entry, nameBytes);
+    offset += 30 + nameBytes.length + data.length;
+  }
+  const size = central.reduce((n, p) => n + p.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, size, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end], { type: "application/zip" });
 }
 
 // The framed part, one pixel per art pixel.
 function savePhoto() {
   const part = Object.assign(document.createElement("canvas"), frameSize());
   part.getContext("2d").drawImage(source.canvas, -frame.x, -frame.y);
-  part.toBlob((blob) => download(blob, "png"), "image/png");
+  part.toBlob((blob) => download(blob, `${defaultBase()}.png`), "image/png");
 }
 
-function download(blob, extension) {
-  const base = (source?.name || "drawing").replace(/\.[^.]+$/, "") + (frameOn() ? `-${frame.x}-${frame.y}` : "");
+function download(blob, fileName) {
   const url = URL.createObjectURL(blob);
-  const link = Object.assign(document.createElement("a"), { href: url, download: `${base}.${extension}` });
+  const link = Object.assign(document.createElement("a"), { href: url, download: fileName });
   document.body.append(link);
   link.click();
   link.remove();
@@ -655,7 +828,15 @@ $("open-sample").addEventListener("click", async () => {
 });
 
 $("file-input").addEventListener("change", (event) => openFile(event.target.files[0]));
-$("save").addEventListener("click", saveSvg);
+$("save").addEventListener("click", openSaveDialog);
+$("save-confirm").addEventListener("click", confirmSave);
+$("save-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  confirmSave();
+});
+$("save-name").addEventListener("input", showSavePreview);
+$("save-mode").addEventListener("change", showSavePreview);
+$("save-stamp").addEventListener("change", showSavePreview);
 $("save-photo").addEventListener("click", savePhoto);
 
 $("frame-on").addEventListener("change", () => source && syncFrame());
