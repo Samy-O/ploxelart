@@ -235,6 +235,12 @@ pub struct Options {
     pub angles: Option<Vec<Angle>>,
     /// Mid-tones (from 1 = darkest) that also get hatching at the perpendicular angle.
     pub cross: Vec<usize>,
+    /// Mid-tones drawn as part of another one, as (tone, into), both from
+    /// 1 = darkest: the pixels of `tone` take on `into` before any shading,
+    /// so the two are hatched as one area with the shading of `into`.
+    /// `into` 0 draws the tone as part of the contour.
+    /// Chains are followed: (3, 2) and (2, 1) draw tone 3 as tone 1.
+    pub merge: Vec<(usize, usize)>,
     /// Pen colour per mid-tone, darkest first. One value applies to all tones.
     /// `None`: each tone's own colour in the image.
     pub pens: Option<Vec<Colour>>,
@@ -285,6 +291,7 @@ impl Default for Options {
             hatch: None,
             angles: None,
             cross: Vec::new(),
+            merge: Vec::new(),
             pens: None,
             dither_merge: 2,
             dither_all: false,
@@ -365,6 +372,8 @@ pub fn convert_art(art: &Art, opts: &Options) -> Result<Conversion, String> {
         ));
     }
 
+    let merged = merge_tones(&mut grid, mids, &opts.merge)?;
+
     let paper = tones - 1;
     if let Some((win, frac)) = dither_strength(opts.dither_merge) {
         if tones >= 3 {
@@ -398,7 +407,13 @@ pub fn convert_art(art: &Art, opts: &Options) -> Result<Conversion, String> {
             .collect();
     }
 
-    let mut layers = plot_layers(&grid, &styles, opts);
+    // Merged tones have no pixels left: leave out their (empty) layers.
+    let drawn: Vec<ToneStyle> = styles
+        .iter()
+        .filter(|st| !merged.contains(&st.level))
+        .copied()
+        .collect();
+    let mut layers = plot_layers(&grid, &drawn, opts);
     if opts.min_stroke_mm > 0.0 {
         let min_px = opts.min_stroke_mm / opts.pixel_mm;
         for layer in layers.iter_mut().filter(|l| l.name != "ink") {
@@ -416,6 +431,50 @@ pub fn convert_art(art: &Art, opts: &Options) -> Result<Conversion, String> {
         layers,
         svg,
     })
+}
+
+/// Redraw merged mid-tones as the tone they are merged into. Tones keep their
+/// numbers: a merged tone just has no pixels left. Returns the merged tones.
+fn merge_tones(
+    grid: &mut Grid,
+    mids: usize,
+    merge: &[(usize, usize)],
+) -> Result<Vec<usize>, String> {
+    if merge.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut into: Vec<usize> = (0..=mids).collect();
+    for &(tone, target) in merge {
+        // Tones are merged into another mid-tone, or into the contour (0).
+        for (t, least) in [(tone, 1), (target, 0)] {
+            if t < least || t > mids {
+                return Err(format!(
+                    "merged tone {t} does not exist: this image has {mids} mid-tone(s)"
+                ));
+            }
+        }
+        if tone != target {
+            into[tone] = target;
+        }
+    }
+    // Follow chains to the tone that is drawn; a loop has none.
+    let mut level: Vec<usize> = (0..mids + 2).collect();
+    for (tone, drawn) in level.iter_mut().enumerate().take(mids + 1).skip(1) {
+        let mut t = tone;
+        for _ in 0..=mids {
+            t = into[t];
+        }
+        if into[t] != t {
+            return Err(format!(
+                "tone {tone} is merged in a loop: one of its tones must stay unmerged"
+            ));
+        }
+        *drawn = t;
+    }
+    for v in grid.iter_mut().flatten() {
+        *v = level[*v];
+    }
+    Ok((1..=mids).filter(|&t| level[t] != t).collect())
 }
 
 /// (window radius, minimum share) for a dither merge strength; None = off.
@@ -1738,6 +1797,100 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn merged_tones_are_drawn_as_one() {
+        let img = DynamicImage::ImageRgb8(many_colour_bands());
+        let opts = Options {
+            palette: Palette::Gen2,
+            ..Options::default()
+        };
+        let shade_layers = |out: &Conversion| {
+            out.layers
+                .iter()
+                .filter(|l| l.name.starts_with("shade"))
+                .map(|l| l.pen)
+                .collect::<Vec<_>>()
+        };
+        // every mid-tone into tone 1, through a chain for the last one
+        let mut merge: Vec<(usize, usize)> = (2..15).map(|t| (t, 1)).collect();
+        merge.push((15, 14));
+        let out = convert(
+            &img,
+            &Options {
+                merge,
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(out.tones, 17);
+        assert_eq!(shade_layers(&out), vec![out.palette[1]]);
+        // the merged area is hatched as one: fewer strokes than band by band
+        let apart = convert(
+            &img,
+            &Options {
+                pens: Some(vec![SHADE_PEN]),
+                hatch: Some(vec![2]),
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        let joined = convert(
+            &img,
+            &Options {
+                pens: Some(vec![SHADE_PEN]),
+                hatch: Some(vec![2]),
+                merge: (2..=15).map(|t| (t, 1)).collect(),
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        let strokes = |out: &Conversion| out.layers[0].polylines.len();
+        assert!(strokes(&joined) < strokes(&apart));
+
+        let bad = |merge| {
+            convert(
+                &img,
+                &Options {
+                    merge,
+                    ..opts.clone()
+                },
+            )
+            .is_err()
+        };
+        assert!(bad(vec![(1, 2), (2, 1)]));
+        assert!(bad(vec![(1, 16)]));
+        assert!(bad(vec![(0, 1)]));
+        // into the contour: drawn as ink, no shade layer left
+        let to_ink: Vec<(usize, usize)> = (1..=15).map(|t| (t, 0)).collect();
+        let out = convert(
+            &img,
+            &Options {
+                merge: to_ink,
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        assert!(out
+            .layers
+            .iter()
+            .filter(|l| l.name.starts_with("shade"))
+            .all(|l| l.polylines.is_empty()));
+        assert!(out
+            .layers
+            .iter()
+            .any(|l| l.name == "ink" && !l.polylines.is_empty()));
+        // merging a tone into itself does nothing
+        let same = convert(
+            &img,
+            &Options {
+                merge: vec![(3, 3)],
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(same.svg, convert(&img, &opts).unwrap().svg);
     }
 
     #[test]

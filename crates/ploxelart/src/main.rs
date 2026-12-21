@@ -63,6 +63,11 @@ struct Args {
     /// Mid-tones to crosshatch (also hatched at the perpendicular angle), e.g. 1
     #[arg(long, value_delimiter = ',', help_heading = "Shading")]
     cross: Vec<usize>,
+    /// Draw a mid-tone as part of another, with its shading: TONE:INTO, e.g.
+    /// 3:1,5:1 hatches tones 3 and 5 together with tone 1. INTO 0 is the
+    /// contour
+    #[arg(long, value_delimiter = ',', value_parser = parse_merge, help_heading = "Shading")]
+    merge: Vec<(usize, usize)>,
     /// Pen colour per mid-tone, e.g. #3f9aa5,#8b5cf6 [default: each tone's colour in the image]
     #[arg(long, value_delimiter = ',', help_heading = "Shading")]
     pen: Vec<String>,
@@ -186,6 +191,13 @@ fn angle(deg: i32) -> Result<Angle, String> {
     Angle::from_degrees(deg).ok_or_else(|| format!("angle {deg}: use 0, 45, 90 or 135"))
 }
 
+fn parse_merge(s: &str) -> Result<(usize, usize), String> {
+    let pair = s
+        .split_once(':')
+        .and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)));
+    pair.ok_or_else(|| format!("{s}: use TONE:INTO, e.g. 3:1"))
+}
+
 fn colour(s: &str) -> Result<Colour, String> {
     parse_colour(s).ok_or_else(|| format!("colour {s}: use #rrggbb"))
 }
@@ -214,6 +226,7 @@ fn options(args: &Args) -> Result<Options, String> {
         hatch: (!args.hatch.is_empty()).then(|| args.hatch.clone()),
         angles: (!angles.is_empty()).then_some(angles),
         cross: args.cross.clone(),
+        merge: args.merge.clone(),
         pens: if args.pen.is_empty() {
             None
         } else {

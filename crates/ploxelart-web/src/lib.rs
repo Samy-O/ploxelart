@@ -20,6 +20,9 @@ struct UiTone {
     cross: bool,
     /// Pen colour, #rrggbb.
     pen: Option<String>,
+    /// Mid-tone (from 1) to draw this one as part of; None to draw it itself.
+    #[serde(default)]
+    merge: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -157,6 +160,13 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
         ),
         _ => (None, None, Vec::new()),
     };
+    let merge = o
+        .tones
+        .iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(i, t)| Some((i + 1, t.merge?)))
+        .collect();
     Ok(Options {
         pixel_mm: o.pixel_mm,
         stroke_mm: o.stroke_mm,
@@ -166,6 +176,7 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
         hatch,
         angles,
         cross,
+        merge,
         pens,
         dither_merge: o.dither_merge.min(3),
         dither_all: o.dither_all,
@@ -438,5 +449,40 @@ mod tests {
         )
         .unwrap();
         assert_eq!((out.tones, out.mid_tones.len()), (17, 15));
+    }
+
+    #[test]
+    fn merges_tones() {
+        let bytes = include_bytes!("../../../examples/sample_town.png");
+        let picture = Picture::from_bytes(bytes, 0, "gen1").unwrap();
+        let tone = |merge| UiTone {
+            spacing: 2,
+            angle: 135,
+            cross: false,
+            pen: Some("#3f9aa5".into()),
+            merge,
+        };
+        let out = |tones| {
+            convert_picture(
+                &picture.art,
+                UiOptions {
+                    tones: Some(tones),
+                    ..defaults()
+                },
+            )
+            .unwrap()
+        };
+        let apart = out(vec![tone(None), tone(None)]);
+        let merged = out(vec![tone(None), tone(Some(1))]);
+        assert_ne!(apart.svg, merged.svg);
+        assert_eq!(merged.mid_tones.len(), 2);
+        assert!(convert_picture(
+            &picture.art,
+            UiOptions {
+                tones: Some(vec![tone(Some(2)), tone(Some(1))]),
+                ..defaults()
+            }
+        )
+        .is_err());
     }
 }

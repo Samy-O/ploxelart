@@ -157,7 +157,22 @@ function syncCard(card, on) {
   card.classList.toggle("card-off", !on);
   card.querySelector(".card-body").hidden = !on;
   const accent = card.querySelector(".tone-accent");
-  if (accent) card.querySelector(".accent-body").hidden = !accent.checked;
+  if (!accent) return;
+  // A tone merged into another is drawn with that tone's shading.
+  const into = mergeTarget(card);
+  for (const part of card.querySelectorAll(".own-shading")) part.hidden = into !== null;
+  card.querySelector(".accent-body").hidden = into !== null || !accent.checked;
+  const hint = card.querySelector(".merge-hint");
+  hint.hidden = into === null;
+  hint.textContent = into === null ? ""
+    : into === 0 ? "Drawn as part of the contour, with centre-line strokes."
+      : `Hatched together with Tone ${into}, with its shading.`;
+}
+
+// The tone a tone card is merged into, or null.
+function mergeTarget(card) {
+  const value = card.querySelector(".tone-merge").value;
+  return value && value !== "none" ? Number(value) : null;
 }
 
 function readTones() {
@@ -168,13 +183,15 @@ function readTones() {
     angle: Number(card.querySelector(".tone-angle").value || 135),
     cross: card.querySelector(".tone-cross").checked,
     pen: card.querySelector(".tone-pen").value || SHADE_PEN,
+    merge: card.querySelector(".tone-on").checked ? mergeTarget(card) : null,
   }));
 }
 
 // Accent passes of the tones that are on and have one.
 function readAccent() {
   return [...document.querySelectorAll(".tone-card")]
-    .filter((card) => card.querySelector(".tone-on").checked && card.querySelector(".tone-accent").checked)
+    .filter((card) => card.querySelector(".tone-on").checked && card.querySelector(".tone-accent").checked
+      && mergeTarget(card) === null)
     .map((card) => {
       const angle = card.querySelector(".accent-angle").value;
       return {
@@ -236,6 +253,26 @@ function angleButtons(cls, value, extra = []) {
   return group;
 }
 
+// "Merge with": nothing, or any other tone, each with its colour.
+function mergeSelect(tone, midTones) {
+  const select = el("wa-select", { class: "tone-merge", label: "Merge with", size: "s", value: "none" });
+  select.append(el("wa-option", { value: "none" }, "Nothing: its own shading"));
+  const contour = el("wa-option", { value: "0" });
+  const ink = el("span", { class: "swatch", slot: "start" });
+  ink.style.setProperty("--swatch", $("ink-swatch").style.getPropertyValue("--swatch"));
+  contour.append(ink, "Contour");
+  select.append(contour);
+  for (const other of midTones) {
+    if (other.level === tone.level) continue;
+    const option = el("wa-option", { value: String(other.level) });
+    const swatch = el("span", { class: "swatch", slot: "start" });
+    swatch.style.setProperty("--swatch", other.colour);
+    option.append(swatch, `Tone ${other.level}`);
+    select.append(option);
+  }
+  return select;
+}
+
 function numberInput(cls, label, value, min) {
   const input = el("wa-number-input", {
     class: cls, label, size: "s", min, max: "12", step: "1", "without-steppers": true,
@@ -267,15 +304,17 @@ function buildToneControls(midTones) {
     head.append(title, on);
 
     const body = el("div", { class: "card-body wa-stack wa-gap-s" });
-    const row = el("div", { class: "tone-row wa-cluster wa-gap-xs wa-align-items-end" });
+    const merge = mergeSelect(tone, midTones);
+    const mergeHint = el("span", { class: "merge-hint wa-body-xs wa-color-text-quiet", hidden: true });
+    const row = el("div", { class: "own-shading tone-row wa-cluster wa-gap-xs wa-align-items-end" });
     const spacing = numberInput("tone-spacing", "Spacing", tone.spacing || 2, "1");
     const angle = angleButtons("tone-angle", String(tone.angle));
     row.append(spacing, angle, penPicker("tone-pen", "Pen", tone.pen || SHADE_PEN));
     spacing.value = String(tone.spacing || 2);
 
-    const cross = el("wa-switch", { class: "tone-cross", size: "s", checked: tone.cross }, "Crosshatch");
-    const accent = el("wa-switch", { class: "tone-accent", size: "s" }, "Accent pass");
-    const accentHint = el("span", { class: "wa-body-xs wa-color-text-quiet" },
+    const cross = el("wa-switch", { class: "own-shading tone-cross", size: "s", checked: tone.cross }, "Crosshatch");
+    const accent = el("wa-switch", { class: "own-shading tone-accent", size: "s" }, "Accent pass");
+    const accentHint = el("span", { class: "own-shading wa-body-xs wa-color-text-quiet" },
       "Extra hatching in its own layer, for a darker or second-colour pen.");
 
     const accentBody = el("div", { class: "accent-body tone-row wa-cluster wa-gap-xs wa-align-items-end" });
@@ -286,7 +325,7 @@ function buildToneControls(midTones) {
     accentBody.append(accentSpacing, accentAngle, penPicker("accent-pen", "Pen", ACCENT_PEN));
     accentSpacing.value = "2";
 
-    body.append(row, cross, accent, accentHint, accentBody);
+    body.append(merge, mergeHint, row, cross, accent, accentHint, accentBody);
     card.append(head, body);
     list.append(card);
     syncCard(card, tone.spacing > 0);
