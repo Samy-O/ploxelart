@@ -24,6 +24,7 @@ const ANGLES = [
 ];
 // Values the controls start with (and return to on Reset).
 const DEFAULTS = {
+  palette: "gen1",
   simplify: "light",
   "speck-ink": false,
   "layer-ink": true,
@@ -54,6 +55,13 @@ const SIMPLIFY = {
     set: { bridge: 3, "under-ink": true, "dither-all": true, "min-speck": "6", "min-stroke-mm": "3", join: 2, "lone-pixels": "diagonal" },
   },
 };
+
+// How colours become tones.
+const PALETTES = {
+  gen1: "A few shades, ranked by brightness. Art with more than 8 colours is grouped into 4 levels.",
+  gen2: "Every colour is its own tone, hatched with its own pen. Near-black greys are the contour.",
+};
+const paletteMode = () => ($("palette").value in PALETTES ? $("palette").value : "gen1");
 
 // A Game Boy screen, in pixels, and the size of its tiles.
 const SCREEN = { width: 160, height: 144 };
@@ -105,6 +113,7 @@ function num(id, fallback, { min = 0, allowZero = true } = {}) {
 function resetControls() {
   setControls(DEFAULTS);
   applySimplify();
+  showPaletteHint();
   toneOverrides = null;
   toneKey = "";
   syncCard($("contour"), $("layer-ink").checked);
@@ -133,6 +142,10 @@ function showSimplifyHint() {
       : typeof value === "number" || $(id).localName === "wa-number-input" ? Number($(id).value) === Number(value)
         : $(id).value === value);
   $("simplify-hint").textContent = same ? hint : "Adjusted: some settings differ from this preset. Choose a preset to set them again.";
+}
+
+function showPaletteHint() {
+  $("palette-hint").textContent = PALETTES[paletteMode()];
 }
 
 function setEnabled(on) {
@@ -193,6 +206,7 @@ function readOptions() {
     shade: toneOverrides ? toneOverrides.some((t) => t.spacing > 0) : true,
     accent: readAccent(),
     crop: frameOn() ? { ...frame, ...frameSize() } : null,
+    palette: paletteMode(),
   };
 }
 
@@ -367,10 +381,14 @@ function syncFrame() {
   showBitmap();
 }
 
-// Read the art pixels at the scale setting; tells the frame about a new size.
-function readPicture(scale) {
+// Read the art pixels at the scale and colour settings; tells the frame about
+// a new size.
+function readPicture(scale, palette) {
   const { picture } = source;
-  if (source.scale !== null) picture.setScale(scale);
+  if (source.scale !== null) {
+    if (palette !== source.palette) picture.setPalette(palette);
+    if (scale !== source.scale) picture.setScale(scale);
+  }
   // The number of tones may change: start again from the defaults.
   toneOverrides = null;
   toneKey = "";
@@ -379,7 +397,7 @@ function readPicture(scale) {
   const canvas = $("art");
   Object.assign(canvas, { width, height });
   canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(picture.rgba()), width, height), 0, 0);
-  Object.assign(source, { scale, width, height, canvas, tiles: picture.tileOffset() });
+  Object.assign(source, { scale, palette, width, height, canvas, tiles: picture.tileOffset() });
 
   const fits = width >= SCREEN.width && height >= SCREEN.height;
   $("frame-on").disabled = !fits;
@@ -393,10 +411,13 @@ function readPicture(scale) {
   syncFrame();
 }
 
-function captureAdvice({ recovered, scale, manyColours }) {
+function captureAdvice({ recovered, scale, manyColours, looksGen2 }) {
   const zoom = `zoom in until each pixel of the art covers at least ${GOOD_SCALE} pixels of your screen, then take it again.`;
   if (recovered && scale < GOOD_SCALE - 0.05) {
     return `Each pixel of the art covers only ${scale.toFixed(2)} pixels here, so some may be wrong. For a better screenshot, ${zoom}`;
+  }
+  if (!recovered && looksGen2 && paletteMode() === "gen1") {
+    return "This image has many colours, so they are grouped by brightness. If it is Game Boy Color art, choose Gen 2 under Colours to keep each colour.";
   }
   if (!recovered && manyColours) {
     return `This image has many colours, so they are grouped by brightness. If it is a screenshot of pixel art, ${zoom}`;
@@ -523,12 +544,12 @@ function scaleNote({ scale, recovered }) {
 
 function showResult(r) {
   result = r;
+  $("ink-swatch").style.setProperty("--swatch", r.palette[0]);
   const key = `${source.id}|${r.midTones.length}`;
   if (key !== toneKey) {
     toneKey = key;
     buildToneControls(r.midTones);
   }
-  $("ink-swatch").style.setProperty("--swatch", r.palette[0]);
   renderPlot(r.svg);
   $("stat-size").textContent = `${r.widthMm.toFixed(0)} × ${r.heightMm.toFixed(0)} mm`;
   $("stat-image").textContent = source.imageSize + scaleNote(source.picture);
@@ -561,7 +582,8 @@ async function refresh() {
       // Let the spinner show before the (synchronous) conversion runs.
       await new Promise((r) => setTimeout(r, 16));
       const scale = Math.round(num("scale", 0));
-      if (scale !== source.scale) readPicture(scale);
+      const palette = paletteMode();
+      if (scale !== source.scale || palette !== source.palette) readPicture(scale, palette);
       showResult(source.picture.convert(readOptions()));
       showError("");
     } catch (err) {
@@ -592,7 +614,7 @@ async function openFile(file) {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     await ready;
-    picture = new Picture(bytes, scale);
+    picture = new Picture(bytes, scale, paletteMode());
   } catch (err) {
     showError(err?.message || String(err));
     return;
@@ -602,10 +624,10 @@ async function openFile(file) {
     source.picture.free();
   }
   source = {
-    id: ++opened, name: file.name, picture, scale: null, url: null,
+    id: ++opened, name: file.name, picture, scale: null, palette: null, url: null,
     imageSize: `${picture.imageWidth} × ${picture.imageHeight} px`,
   };
-  readPicture(scale);
+  readPicture(scale, paletteMode());
   $("file-name").textContent = file.name;
   $("file-name").hidden = false;
   $("empty").hidden = true;
@@ -667,6 +689,8 @@ $("frame-snap").addEventListener("change", () => {
 });
 
 $("simplify").addEventListener("change", applySimplify);
+$("palette").addEventListener("change", showPaletteHint);
+showPaletteHint();
 // The controls may not be ready yet, but they start on the light preset.
 $("simplify-hint").textContent = SIMPLIFY.light.hint;
 

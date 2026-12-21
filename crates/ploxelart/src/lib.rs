@@ -154,6 +154,29 @@ impl Simplify {
     }
 }
 
+/// How the colours of the art become tones.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Palette {
+    /// Game Boy: a few shades. Up to 8 colours are kept, ranked by
+    /// brightness; art with more is reduced to 4 brightness levels.
+    #[default]
+    Gen1,
+    /// Game Boy Color: up to 32 colours are kept, each one its own tone. The
+    /// darkest is still the contour and the lightest the paper.
+    Gen2,
+}
+
+impl Palette {
+    /// Most distinct colours kept as tones of their own.
+    pub fn max_colours(self) -> usize {
+        match self {
+            Palette::Gen1 => 8,
+            // 8 background palettes of 4 colours
+            Palette::Gen2 => 32,
+        }
+    }
+}
+
 /// One pass of the optional third layer: extra hatching over one mid-tone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Accent {
@@ -247,6 +270,8 @@ pub struct Options {
     /// Draw only this part. Tones are still those of the whole image, so
     /// several crops of one image match. `None`: everything.
     pub crop: Option<Crop>,
+    /// How colours become tones.
+    pub palette: Palette,
 }
 
 impl Default for Options {
@@ -274,6 +299,7 @@ impl Default for Options {
             shade: true,
             accent: Vec::new(),
             crop: None,
+            palette: Palette::Gen1,
         }
     }
 }
@@ -319,12 +345,17 @@ pub struct Conversion {
 
 /// Convert a bitmap into a plotter drawing.
 pub fn convert(img: &DynamicImage, opts: &Options) -> Result<Conversion, String> {
-    convert_art(&read_art(img, opts.scale), opts)
+    convert_art(&read_art(img, opts.scale, opts.palette), opts)
 }
 
 /// Like [`convert`], for art read before; `opts.scale` is not used.
 pub fn convert_art(art: &Art, opts: &Options) -> Result<Conversion, String> {
-    let (mut grid, tones, palette) = tone_grid(&art.image, MAX_COLOURS, 4);
+    let (mut grid, tones, palette) = tone_grid_with(
+        &art.image,
+        opts.palette.max_colours(),
+        4,
+        opts.palette == Palette::Gen2,
+    );
     let styles = tone_styles(tones, &palette, opts)?;
     let mids = tones.saturating_sub(2);
     if let Some(a) = opts.accent.iter().find(|a| a.tone == 0 || a.tone > mids) {
@@ -453,9 +484,6 @@ pub fn detect_scale(img: &RgbImage) -> u32 {
     g.max(1)
 }
 
-/// Images with at most this many distinct colours keep them all.
-const MAX_COLOURS: usize = 8;
-
 /// A bitmap reduced to one pixel per art pixel.
 #[derive(Clone, Debug)]
 pub struct Art {
@@ -467,16 +495,17 @@ pub struct Art {
 }
 
 /// Find the art pixels of a bitmap. `scale` is the number of image pixels per
-/// art pixel; 0 detects it, and also recovers resized images.
-pub fn read_art(img: &DynamicImage, scale: u32) -> Art {
+/// art pixel; 0 detects it, and also recovers resized images with up to
+/// `palette.max_colours()` colours.
+pub fn read_art(img: &DynamicImage, scale: u32, palette: Palette) -> Art {
     let rgb = flatten(img);
     let s = if scale == 0 {
         detect_scale(&rgb)
     } else {
         scale.min(rgb.width()).min(rgb.height()).max(1)
     };
-    if scale == 0 && s == 1 && looks_resized(&rgb) {
-        if let Some(r) = recover::recover(&rgb) {
+    if scale == 0 && s == 1 && looks_resized(&rgb, palette) {
+        if let Some(r) = recover::recover(&rgb, palette.max_colours()) {
             return Art {
                 image: r.image,
                 scale: r.pitch,
@@ -498,9 +527,9 @@ pub fn read_art(img: &DynamicImage, scale: u32) -> Art {
     }
 }
 
-/// Whether an image has more colours than are kept, so that they would be
-/// grouped by brightness instead.
-pub fn has_many_colours(img: &RgbImage) -> bool {
+/// Whether an image has more colours than `palette` keeps, so that they would
+/// be grouped by brightness instead.
+pub fn has_many_colours(img: &RgbImage, palette: Palette) -> bool {
     let mut colours: HashSet<Colour> = HashSet::new();
     for p in img.pixels() {
         colours.insert(p.0);
@@ -509,13 +538,13 @@ pub fn has_many_colours(img: &RgbImage) -> bool {
         }
     }
     let mut colours: Vec<Colour> = colours.into_iter().collect();
-    cluster_colours(&mut colours).len() > MAX_COLOURS
+    cluster_colours(&mut colours).len() > palette.max_colours()
 }
 
 /// Whether an image is not pixel-exact art: it has blended colours, or no
 /// detail as small as one pixel.
-fn looks_resized(img: &RgbImage) -> bool {
-    if has_many_colours(img) {
+fn looks_resized(img: &RgbImage, palette: Palette) -> bool {
+    if has_many_colours(img, palette) {
         return true;
     }
     let (w, h) = img.dimensions();
@@ -592,12 +621,38 @@ fn cluster_colours(colours: &mut [Colour]) -> Vec<Vec<Colour>> {
 /// are quantized into `levels` brightness bands. The palette holds the most
 /// common colour of each tone.
 pub fn tone_grid(rgb: &RgbImage, max_colours: usize, levels: usize) -> (Grid, usize, Vec<[u8; 3]>) {
+    tone_grid_with(rgb, max_colours, levels, false)
+}
+
+/// Whether a colour is a near-black grey, as Game Boy Color art uses for its
+/// outlines: dark, and with no clear hue.
+fn near_black(c: Colour) -> bool {
+    let (lo, hi) = (*c.iter().min().unwrap(), *c.iter().max().unwrap());
+    hi <= 80 && hi - lo <= 40
+}
+
+/// [`tone_grid`]; with `blacks_are_ink`, all near-black greys are the ink
+/// tone together, so that a darker sprite colour does not push the outlines
+/// down into the mid-tones.
+fn tone_grid_with(
+    rgb: &RgbImage,
+    max_colours: usize,
+    levels: usize,
+    blacks_are_ink: bool,
+) -> (Grid, usize, Vec<[u8; 3]>) {
     let mut counts: HashMap<[u8; 3], usize> = HashMap::new();
     for p in rgb.pixels() {
         *counts.entry(p.0).or_default() += 1;
     }
     let mut colours: Vec<[u8; 3]> = counts.keys().copied().collect();
-    let clusters = cluster_colours(&mut colours);
+    let mut clusters = cluster_colours(&mut colours);
+    if blacks_are_ink {
+        let (blacks, rest): (Vec<_>, Vec<_>) =
+            clusters.iter().cloned().partition(|cl| near_black(cl[0]));
+        if blacks.len() > 1 && !rest.is_empty() {
+            clusters = std::iter::once(blacks.concat()).chain(rest).collect();
+        }
+    }
 
     let mut level: HashMap<[u8; 3], usize> = HashMap::new();
     let tones;
@@ -1444,7 +1499,7 @@ mod tests {
         });
         let big = RgbImage::from_fn(12, 9, |x, y| *small.get_pixel(x / 3, y / 3));
         assert_eq!(detect_scale(&big), 3);
-        let art = read_art(&DynamicImage::ImageRgb8(big), 0);
+        let art = read_art(&DynamicImage::ImageRgb8(big), 0, Palette::Gen1);
         assert_eq!((art.scale, art.recovered), (3.0, false));
         let (grid, tones, palette) = tone_grid(&art.image, 8, 4);
         assert_eq!((grid.len(), grid[0].len(), tones), (3, 4, 2));
@@ -1555,7 +1610,7 @@ mod tests {
         for zoom in [2.8, 3.61, 4.0, 5.4] {
             for filter in [Nearest, CatmullRom, Lanczos3] {
                 let (art, big) = resized(zoom, filter);
-                let got = read_art(&big, 0);
+                let got = read_art(&big, 0, Palette::Gen1);
                 assert!(got.recovered, "{zoom} {filter:?}");
                 assert!((got.scale - zoom).abs() < 0.02, "{zoom}: {}", got.scale);
                 let (grid, tones, _) = tone_grid(&got.image, 8, 4);
@@ -1581,16 +1636,16 @@ mod tests {
 
     #[test]
     fn leaves_other_images_alone() {
-        assert!(!read_art(&sample(), 0).recovered);
-        assert!(!has_many_colours(&sample().to_rgb8()));
+        assert!(!read_art(&sample(), 0, Palette::Gen1).recovered);
+        assert!(!has_many_colours(&sample().to_rgb8(), Palette::Gen1));
         let photo = RgbImage::from_fn(300, 200, |x, y| {
             let v =
                 |k: f64| (127.0 + 120.0 * ((x as f64 / k).sin() * (y as f64 / 17.0).cos())) as u8;
             Rgb([v(23.0), v(31.0), v(11.0)])
         });
-        let art = read_art(&DynamicImage::ImageRgb8(photo), 0);
+        let art = read_art(&DynamicImage::ImageRgb8(photo), 0, Palette::Gen1);
         assert_eq!((art.image.dimensions(), art.recovered), ((300, 200), false));
-        assert!(has_many_colours(&art.image));
+        assert!(has_many_colours(&art.image, Palette::Gen1));
     }
 
     #[test]
@@ -1621,5 +1676,99 @@ mod tests {
         );
         assert!(convert(&sample(), &crop(200, 0, 160, 144)).is_err());
         assert!(convert(&sample(), &crop(0, 0, 0, 1)).is_err());
+    }
+
+    /// 17 colours in vertical bands, 3 or 4 pixels wide, darkest first.
+    fn many_colour_bands() -> RgbImage {
+        let widths: Vec<u32> = (0..17).map(|i| 3 + i % 2).collect();
+        let starts: Vec<u32> = widths
+            .iter()
+            .scan(0, |x, w| Some(std::mem::replace(x, *x + w)))
+            .collect();
+        let total = starts[16] + widths[16];
+        RgbImage::from_fn(total, 16, |x, _| {
+            let i = starts.iter().rposition(|&s| s <= x).unwrap() as u8;
+            // brightness rises with i, hue changes too
+            Rgb([i * 15, i * 15, 240 - i * 13])
+        })
+    }
+
+    #[test]
+    fn gen2_keeps_every_colour() {
+        let rgb = many_colour_bands();
+        assert!(has_many_colours(&rgb, Palette::Gen1));
+        assert!(!has_many_colours(&rgb, Palette::Gen2));
+        let img = DynamicImage::ImageRgb8(rgb);
+
+        let gen1 = convert(&img, &Options::default()).unwrap();
+        assert_eq!(gen1.tones, 4);
+
+        let opts = Options {
+            palette: Palette::Gen2,
+            ..Options::default()
+        };
+        let gen2 = convert(&img, &opts).unwrap();
+        assert_eq!(gen2.tones, 17);
+        // the darkest colour is the contour, the lightest the paper
+        let ink = gen2.layers.iter().find(|l| l.name == "ink").unwrap();
+        assert!(!ink.polylines.is_empty());
+        assert_eq!(gen2.styles.len(), 15);
+        for (st, colour) in gen2.styles.iter().zip(&gen2.palette[1..16]) {
+            assert_eq!(st.pen, *colour);
+        }
+        // one shade layer per mid-tone colour
+        let shades: Vec<&Layer> = gen2
+            .layers
+            .iter()
+            .filter(|l| l.name.starts_with("shade-"))
+            .collect();
+        assert_eq!(shades.len(), 15);
+        assert!(shades.iter().all(|l| !l.polylines.is_empty()));
+
+        // one pen for every tone gives one shade layer again
+        let one_pen = Options {
+            pens: Some(vec![SHADE_PEN]),
+            ..opts
+        };
+        let out = convert(&img, &one_pen).unwrap();
+        assert_eq!(
+            out.layers
+                .iter()
+                .filter(|l| l.name.starts_with("shade"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn gen2_contour_takes_every_near_black() {
+        // outlines in #383838, a sprite in black, a dark green and a navy
+        let colours: [Colour; 6] = [
+            [0, 0, 0],
+            [56, 56, 56],
+            [40, 112, 0],
+            [40, 40, 104],
+            [192, 144, 56],
+            [216, 248, 216],
+        ];
+        let img = RgbImage::from_fn(18, 8, |x, y| {
+            let i = (x / 3) as usize;
+            // the outline colour is the most common of the blacks
+            Rgb(if i == 0 && y > 1 {
+                colours[1]
+            } else {
+                colours[i]
+            })
+        });
+        let (grid, tones, palette) = tone_grid_with(&img, 32, 4, true);
+        assert_eq!(tones, 5);
+        assert_eq!(palette[0], [56, 56, 56]);
+        // the blacks are the contour; the navy and the dark green stay tones
+        assert_eq!(
+            (grid[0][0], grid[0][3], grid[0][6], grid[0][9]),
+            (0, 0, 2, 1)
+        );
+        // Gen 1 keeps them apart
+        assert_eq!(tone_grid(&img, 8, 4).1, 6);
     }
 }

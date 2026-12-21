@@ -25,7 +25,7 @@ PloxelArt comes as a web app and as a command-line tool.
 
 **[samy-o.github.io/ploxelart](https://samy-o.github.io/ploxelart/)**
 
-Open an image, drop it on the page or paste a screenshot with Ctrl+V, then set up the contour and each tone in its own card: turn it on or off, pick the pen colour, hatch spacing and angle, crosshatch, or add an accent pass with its own pen. **Simplify** trades detail for fewer strokes: *Light* is the default, *Medium* suits large maps, *Strong* loses small patterns, and *Off* keeps every pixel. Each is a preset: you can adjust its settings one by one, such as **Join hatching across gaps**, the widest gap a hatch line runs straight across. The plotter preview and stroke counts update as you go. Save the result as an SVG.
+Open an image, drop it on the page or paste a screenshot with Ctrl+V, choose how colours become tones, then set up the contour and each tone in its own card: turn it on or off, pick the pen colour, hatch spacing and angle, crosshatch, or add an accent pass with its own pen. **Colours** switches between two schemes: *Gen 1* (Game Boy) ranks a few shades by brightness, and *Gen 2* (Game Boy Color) keeps every colour as a tone of its own, hatched with its own pen, while near-black greys stay the contour. **Simplify** trades detail for fewer strokes: *Light* is the default, *Medium* suits large maps, *Strong* loses small patterns, and *Off* keeps every pixel. Each is a preset: you can adjust its settings one by one, such as **Join hatching across gaps**, the widest gap a hatch line runs straight across. The plotter preview and stroke counts update as you go. Save the result as an SVG.
 
 To draw part of a larger map, turn on **Game Boy frame** and choose its size, from 1 to 4 screens of 160 × 144 pixels each way (2 × 2 screens are 320 × 288). Drag the frame over the image, or move it with the arrow keys. It snaps to the game's 8 × 8 tiles. You can also save the framed part as a clean PNG, with one pixel per art pixel.
 
@@ -50,6 +50,7 @@ cargo run --release -p ploxelart -- examples/sample_town.png
 |---|---|---|
 | `output` | input name + `.svg` | SVG file to write |
 | `--pixel-mm` | `0.6` | size of one art pixel on paper. A 160×144 screen at 0.6 mm is 96 × 86 mm |
+| `--palette` | `gen1` | how colours become tones: `gen1` keeps up to 8 colours and groups more into 4 brightness levels; `gen2` (Game Boy Color) keeps up to 32, each one its own tone and pen. Near-black greys are the contour together, and the lightest colour is the paper |
 | `--simplify` | `light` | preset that trades detail for fewer strokes: `off`, `light`, `medium` or `strong`. It sets the defaults of the options marked * below, which you can still give yourself |
 | `--bridge` * | `2` | widest gap, in pixels, that hatch lines run straight across. `0` stops at every gap. `off`: 0, `strong`: 3 |
 | `--under-ink` * | `yes` | let hatching run on under the ink lines, which cover it. `off`: `no` |
@@ -80,8 +81,8 @@ The SVG is in millimetres, with one Inkscape layer per pen, in plotting order: s
 ## Input tips
 
 - **Pixel-exact images are best.** Whole-number upscales (2×, 3×) are fine too.
-- **Screenshots and resized images are recovered.** Zoomed web pages blur the art and give its pixels a fractional size, such as 3.61 image pixels. PloxelArt measures that size, reads the middle of each art pixel and restores the original colours. Zoom in until an art pixel covers at least 3 screen pixels: below about 2.5 it cannot be recovered, and small thumbnails cannot either. It needs art of up to 8 colours, and at least 32 × 32 art pixels.
-- **Colours are ranked by brightness.** The darkest colour is ink, the lightest is paper, and the ones in between are mid-tones. Images with up to 8 distinct colours are used as they are. Anything with more colours is reduced to 4 brightness levels.
+- **Screenshots and resized images are recovered.** Zoomed web pages blur the art and give its pixels a fractional size, such as 3.61 image pixels. PloxelArt measures that size, reads the middle of each art pixel and restores the original colours. Zoom in until an art pixel covers at least 3 screen pixels: below about 2.5 it cannot be recovered, and small thumbnails cannot either. It needs art of up to 8 colours (32 with Gen 2), and at least 32 × 32 art pixels.
+- **Colours are ranked by brightness.** The darkest colour is ink, the lightest is paper, and the ones in between are mid-tones. With Gen 1 colours, images with up to 8 distinct colours are used as they are, and anything with more colours is reduced to 4 brightness levels. Game Boy Color art (Pokémon Gold, Silver and Crystal maps, for example) has more: choose Gen 2 (`--palette gen2`) to keep up to 32 colours, each its own tone.
 - **Transparent pixels** count as paper.
 
 PNG, GIF, BMP, JPEG and WebP files are supported.

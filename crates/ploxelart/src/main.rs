@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::{Parser, ValueEnum};
 use ploxelart::{
     convert_art, lengths, parse_colour, read_art, Accent, Angle, Colour, Crop, LonePixels, Options,
-    Simplify,
+    Palette, Simplify,
 };
 
 /// Turn pixel-art bitmaps into clean pen-plotter SVGs.
@@ -122,6 +122,10 @@ struct Args {
     #[arg(long, help_heading = "Layers")]
     no_shade: bool,
 
+    /// How colours become tones. gen1: up to 8 colours, more are grouped
+    /// into 4 brightness levels. gen2: up to 32 colours, each its own tone
+    #[arg(long, value_enum, default_value_t = Gen::Gen1, help_heading = "Input")]
+    palette: Gen,
     /// Image pixels per art pixel; 0 = detect, and recover resized images
     #[arg(long, default_value_t = 0, help_heading = "Input")]
     scale: u32,
@@ -137,6 +141,23 @@ struct Args {
 enum Switch {
     Yes,
     No,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Gen {
+    /// Game Boy: a few shades, ranked by brightness
+    Gen1,
+    /// Game Boy Color: every colour its own tone and pen
+    Gen2,
+}
+
+impl From<Gen> for Palette {
+    fn from(g: Gen) -> Palette {
+        match g {
+            Gen::Gen1 => Palette::Gen1,
+            Gen::Gen2 => Palette::Gen2,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -250,6 +271,7 @@ fn options(args: &Args) -> Result<Options, String> {
             }),
             _ => return Err("--crop needs X,Y,WIDTH,HEIGHT".into()),
         },
+        palette: args.palette.into(),
     })
 }
 
@@ -270,7 +292,7 @@ fn main() -> ExitCode {
     let run = || -> Result<(), String> {
         let opts = options(&args)?;
         let img = image::open(&args.input).map_err(|e| format!("{}: {e}", args.input.display()))?;
-        let art = read_art(&img, args.scale);
+        let art = read_art(&img, args.scale, opts.palette);
         let out = convert_art(&art, &opts)?;
 
         let p = args.pixel_mm;

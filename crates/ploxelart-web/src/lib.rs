@@ -6,7 +6,7 @@
 
 use ploxelart::{
     convert_art, has_many_colours, hex, lengths, parse_colour, read_art, tile_offset, Accent,
-    Angle, Art, Colour, Crop, LonePixels, Options, ACCENT_PEN, INK_PEN, SHADE_PEN,
+    Angle, Art, Colour, Crop, LonePixels, Options, Palette, ACCENT_PEN, INK_PEN, SHADE_PEN,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -67,6 +67,9 @@ pub struct UiOptions {
     #[serde(default)]
     accent: Vec<UiAccent>,
     crop: Option<UiCrop>,
+    /// "gen1" or "gen2".
+    #[serde(default)]
+    palette: String,
 }
 
 #[derive(Serialize)]
@@ -114,6 +117,14 @@ fn pen(c: Option<&str>, default: Colour) -> Result<Colour, String> {
     match c {
         Some(s) => parse_colour(s).ok_or_else(|| format!("colour {s}: use #rrggbb")),
         None => Ok(default),
+    }
+}
+
+/// The palette mode named by the page: "gen2", or anything else for Gen 1.
+fn palette(name: &str) -> Palette {
+    match name {
+        "gen2" => Palette::Gen2,
+        _ => Palette::Gen1,
     }
 }
 
@@ -189,6 +200,7 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
             width: c.width,
             height: c.height,
         }),
+        palette: palette(&o.palette),
     })
 }
 
@@ -197,30 +209,49 @@ fn to_options(o: UiOptions) -> Result<Options, String> {
 pub struct Picture {
     image: image::DynamicImage,
     art: Art,
+    /// Image pixels per art pixel asked for; 0 = detect.
+    scale: u32,
+    palette: Palette,
 }
 
 impl Picture {
     /// Decode an image file (PNG, GIF, BMP, JPEG or WebP).
-    pub fn from_bytes(bytes: &[u8], scale: u32) -> Result<Picture, String> {
+    /// `palette`: "gen1" or "gen2".
+    pub fn from_bytes(bytes: &[u8], scale: u32, palette_name: &str) -> Result<Picture, String> {
         let image = image::load_from_memory(bytes)
             .map_err(|e| format!("This file could not be read as an image: {e}"))?;
-        let art = read_art(&image, scale);
-        Ok(Picture { image, art })
+        let palette = palette(palette_name);
+        let art = read_art(&image, scale, palette);
+        Ok(Picture {
+            image,
+            art,
+            scale,
+            palette,
+        })
     }
 }
 
 #[wasm_bindgen]
 impl Picture {
-    /// `scale`: image pixels per art pixel; 0 detects it.
+    /// `scale`: image pixels per art pixel; 0 detects it. `palette`: "gen1"
+    /// or "gen2", how many colours resized images may be recovered with.
     #[wasm_bindgen(constructor)]
-    pub fn new(bytes: &[u8], scale: u32) -> Result<Picture, JsError> {
-        Picture::from_bytes(bytes, scale).map_err(|e| JsError::new(&e))
+    pub fn new(bytes: &[u8], scale: u32, palette: &str) -> Result<Picture, JsError> {
+        Picture::from_bytes(bytes, scale, palette).map_err(|e| JsError::new(&e))
     }
 
     /// Read the art pixels again at another scale.
     #[wasm_bindgen(js_name = setScale)]
     pub fn set_scale(&mut self, scale: u32) {
-        self.art = read_art(&self.image, scale);
+        self.scale = scale;
+        self.art = read_art(&self.image, scale, self.palette);
+    }
+
+    /// Read the art pixels again for another palette mode: "gen1" or "gen2".
+    #[wasm_bindgen(js_name = setPalette)]
+    pub fn set_palette(&mut self, name: &str) {
+        self.palette = palette(name);
+        self.art = read_art(&self.image, self.scale, self.palette);
     }
 
     /// Size of the image file.
@@ -260,7 +291,14 @@ impl Picture {
     /// The art has too many colours to keep, as blurred images do.
     #[wasm_bindgen(getter, js_name = manyColours)]
     pub fn many_colours(&self) -> bool {
-        has_many_colours(&self.art.image)
+        has_many_colours(&self.art.image, self.palette)
+    }
+
+    /// The art has too many colours for Gen 1, but Gen 2 keeps them all.
+    #[wasm_bindgen(getter, js_name = looksGen2)]
+    pub fn looks_gen2(&self) -> bool {
+        has_many_colours(&self.art.image, Palette::Gen1)
+            && !has_many_colours(&self.art.image, Palette::Gen2)
     }
 
     /// The art pixels as RGBA bytes, for a canvas.
@@ -352,13 +390,14 @@ mod tests {
             shade: true,
             accent: Vec::new(),
             crop: None,
+            palette: "gen1".into(),
         }
     }
 
     #[test]
     fn converts_the_sample_like_the_cli() {
         let bytes = include_bytes!("../../../examples/sample_town.png");
-        let picture = Picture::from_bytes(bytes, 0).unwrap();
+        let picture = Picture::from_bytes(bytes, 0, "gen1").unwrap();
         let out = convert_picture(&picture.art, defaults()).unwrap();
         assert_eq!(out.svg, include_str!("../../../examples/sample_town.svg"));
         assert_eq!(out.mid_tones.len(), 2);
@@ -373,6 +412,31 @@ mod tests {
 
     #[test]
     fn rejects_non_images() {
-        assert!(Picture::from_bytes(b"not an image", 0).is_err());
+        assert!(Picture::from_bytes(b"not an image", 0, "gen1").is_err());
+    }
+
+    #[test]
+    fn gen2_keeps_every_colour() {
+        let mut png = Vec::new();
+        let img = image::RgbImage::from_fn(51, 16, |x, _| {
+            let i = (x / 3) as u8;
+            image::Rgb([i * 15, i * 15, 240 - i * 13])
+        });
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut picture = Picture::from_bytes(&png, 0, "gen1").unwrap();
+        assert!(picture.many_colours() && picture.looks_gen2());
+        picture.set_palette("gen2");
+        assert!(!picture.many_colours());
+        let out = convert_picture(
+            &picture.art,
+            UiOptions {
+                palette: "gen2".into(),
+                ..defaults()
+            },
+        )
+        .unwrap();
+        assert_eq!((out.tones, out.mid_tones.len()), (17, 15));
     }
 }

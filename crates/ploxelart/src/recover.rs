@@ -30,7 +30,6 @@ const MIN_STRENGTH: f64 = 0.12;
 const MAX_RESIDUAL: f64 = 0.26;
 /// Fewer art pixels than this per side is more likely a chance pattern.
 const MIN_CELLS: usize = 32;
-const MAX_COLOURS: usize = 8;
 
 /// Where art pixels lie along one axis, in image pixels.
 #[derive(Clone, Copy, Debug)]
@@ -62,8 +61,8 @@ pub struct Recovered {
 }
 
 /// Recover the art pixels of a resized image. `None` when no regular pixel grid
-/// is found, or when the art has too many colours.
-pub fn recover(img: &RgbImage) -> Option<Recovered> {
+/// is found, or when the art has more than `max_colours` colours.
+pub fn recover(img: &RgbImage, max_colours: usize) -> Option<Recovered> {
     if img.width().min(img.height()) < 16 {
         return None;
     }
@@ -75,13 +74,13 @@ pub fn recover(img: &RgbImage) -> Option<Recovered> {
     [by_steps, by_bends]
         .into_iter()
         .flatten()
-        .filter_map(|grid| sample(img, grid))
+        .filter_map(|grid| sample(img, grid, max_colours))
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, r)| r)
 }
 
 /// Read the art pixels on a grid: (mean distance to the palette, result).
-fn sample(img: &RgbImage, (x, y): (Axis, Axis)) -> Option<(f64, Recovered)> {
+fn sample(img: &RgbImage, (x, y): (Axis, Axis), max_colours: usize) -> Option<(f64, Recovered)> {
     let (cx, cy) = (x.centres(img.width()), y.centres(img.height()));
     if cx.len().min(cy.len()) < MIN_CELLS {
         return None;
@@ -92,7 +91,7 @@ fn sample(img: &RgbImage, (x, y): (Axis, Axis)) -> Option<(f64, Recovered)> {
     if residual(img, &image, (&cx, &cy), (x.pitch, y.pitch)) > MAX_RESIDUAL {
         return None;
     }
-    let palette = palette(&image)?;
+    let palette = palette(&image, max_colours)?;
     let mut off = 0.0;
     for p in image.pixels_mut() {
         let (c, d) = nearest(&palette, p.0);
@@ -315,7 +314,7 @@ fn nearest(palette: &[Colour], c: Colour) -> (Colour, f64) {
 
 /// The art's own colours: the most common ones, without the in-between colours
 /// that blurring adds. `None` when a few colours do not cover the image.
-fn palette(cells: &RgbImage) -> Option<Vec<Colour>> {
+fn palette(cells: &RgbImage, max_colours: usize) -> Option<Vec<Colour>> {
     const SAME: f64 = 14.0;
     // Blurred colours appear between different art pixels, true ones also next
     // to their own kind: count those more.
@@ -329,7 +328,7 @@ fn palette(cells: &RgbImage) -> Option<Vec<Colour>> {
     let all = left.clone();
 
     let mut palette: Vec<Colour> = Vec::new();
-    while palette.len() < MAX_COLOURS * 2 {
+    while palette.len() < max_colours * 2 {
         // The colour with the most cells close to it, among the common ones.
         let around = |c: Colour| {
             left.iter()
@@ -356,7 +355,7 @@ fn palette(cells: &RgbImage) -> Option<Vec<Colour>> {
         }
     }
     merge_bleed(cells, &mut palette);
-    if !(2..=MAX_COLOURS).contains(&palette.len()) {
+    if !(2..=max_colours).contains(&palette.len()) {
         return None;
     }
     let covered: f64 = all
